@@ -37,12 +37,24 @@ The Neuro bridge registers `give_order({instruction})`, acknowledges validated a
 
 Capture the game window and its audio. On a 1920×1080 scene, size the game to 1440×1080 on the left. Add [the stream sidebar](http://localhost:8787/overlay) as a 480×1080 Browser Source at X = 1440, Y = 0. Set its frame rate to 30 or 60. It displays the order, actual NES inputs, last outcome and observed scene. If your Windows capture backend cannot select a WSLg window, use a display capture cropped to the game window.
 
+## Record and replay controller input
+
+Set `NES_RECORD=1` in your local `.env` and restart the console service. Each **Start** opens a fresh file under `run/traces/`; the service log prints its path. Play through the normal console and press **Stop** to finish the recording. Replay it from the project root:
+
+```sh
+npm run replay -- run/traces/RECORDING.jsonl
+```
+
+Replay starts from power-on with the same ROM and uses the native frame controller. It reapplies controller changes at their original frame boundaries and restores any checkpoint loads embedded in the trace. No model connection, SDL window, or original save slot is needed. Each frame is checked against the applied button mask, decision acknowledgement, CRC32 of the serialized emulator state, and CRC32 of the RGBA video frame. Success reports the verified frame count. A mismatch identifies the first divergent frame and timeline. An interrupted recording without its end marker reports an incomplete trace. Recordings can contain game state and pixels and belong in the ignored `run/` directory.
+
+To record a standalone host, pass `--record PATH` after the ROM path (the directory must exist and the file must be new). SDL, real-time `--headless`, and `--batch` all advance the same controller. In batch mode, send `play`, then `input` and `{"op":"step","frames":30}` to advance the queued move. Existing `step` commands that specify a mask still run that exact input for the requested frames. A successful load increments the timeline and clears pending input. A decision can carry the timeline of the observation it used and an inclusive host-frame deadline (`until`).
+
 ## Development
 
-- `src/main.rs` drives TetaNES, peeks CPU and cartridge memory without side effects, outputs frame snapshots, and accepts timed input, conditional takeoff, save/load, and deterministic batch-step commands. Its line-delimited JSON interface uses stdin/stdout.
+- `src/main.rs` drives TetaNES, peeks CPU and cartridge memory without side effects, outputs frame snapshots, and accepts timed input, conditional takeoff, save/load, and deterministic batch-step commands. `src/controller.rs` handles holds and takeoff gates. `src/trace.rs` records and verifies controller runs. Its line-delimited JSON interface uses stdin/stdout.
 - `service/smb3.ts` maps RAM to the scene, Mario, nearby actors, and horizontal-level terrain. It defines the moves that Jev can choose and the limited rehearsal rules. A new game can reuse the native host and supply its own decoder and moves.
 - `service/server.ts` owns the session, order lifecycle, loopback HTTP console, and event stream. `service/bridges.ts` implements the Neuro WebSocket and Jev Choice interfaces.
-- `scripts/batch.ts` replays frame-counted button sequences on the real core. `npm run practice` regenerates the World 1-1 checkpoint. `npm test` exercises three distinct gameplay outcomes, order replacement against a local Neuro WebSocket server, and Jev request/response handling against a test double.
+- `scripts/batch.ts` replays frame-counted button sequences on the real core. `npm run practice` regenerates the World 1-1 checkpoint. `npm test` exercises three distinct gameplay outcomes, order replacement against a local Neuro WebSocket server, and Jev request/response handling against a test double. The replay test compares SDL and batch frame by frame, replays the same trace ten times, and checks that a damaged trace fails.
 - `web/` holds the operator and OBS views. Both consume the same frame-numbered session state.
 
 The first encounter in World 1-1 is the verified gameplay target. Other areas can run in the emulator. The adapter currently reports a subset of actor names, models horizontal metatile solidity, and has limited title/map actions. Vertical terrain, specialized minigames, and later-world tactics need additional game-specific decoding and playtesting.

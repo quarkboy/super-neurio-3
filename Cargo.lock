@@ -219,6 +219,7 @@ name = "nes-host"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
+ "crc32fast",
  "jpeg-encoder",
  "sdl2",
  "serde",

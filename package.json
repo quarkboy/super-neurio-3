@@ -7,6 +7,7 @@
   },
   "scripts": {
     "start": "node --env-file-if-exists=.env service/server.ts",
+    "replay": "node --env-file-if-exists=.env scripts/replay.ts",
     "practice": "node --env-file-if-exists=.env scripts/practice.ts",
     "test": "node --env-file-if-exists=.env --test tests/*.test.ts"
   },

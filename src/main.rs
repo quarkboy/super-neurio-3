@@ -1,4 +1,7 @@
+mod controller;
+mod trace;
 use base64::{Engine, engine::general_purpose::STANDARD};
+use controller::{Change, Controller, Hold, Input};
 use jpeg_encoder::{ColorType, Encoder};
 use sdl2::{
     audio::{AudioQueue, AudioSpecDesired},
@@ -8,7 +11,6 @@ use sdl2::{
 use serde::Deserialize;
 use serde_json::json;
 use std::{
-    collections::VecDeque,
     env, fs,
     io::{self, BufRead},
     path::Path,
@@ -21,6 +23,7 @@ use tetanes_core::{
     input::{JoypadBtn, Player},
     memory::RamState,
 };
+use trace::Recorder;
 
 const BUTTONS: [JoypadBtn; 8] = [
     JoypadBtn::A,
@@ -34,40 +37,14 @@ const BUTTONS: [JoypadBtn; 8] = [
 ];
 
 #[derive(Deserialize, Debug)]
-struct Hold {
-    mask: u8,
-    frames: u16,
-    gate: Option<PositionGate>,
-}
-
-// A per-frame memory predicate lets game adapters time an input on the NES clock.
-#[derive(Deserialize, Debug)]
-struct PositionGate {
-    lo: u16,
-    hi: u16,
-    at: u16,
-}
-
-#[derive(Deserialize, Debug)]
 #[serde(tag = "op", rename_all = "snake_case")]
 enum Command {
     Play,
     Pause,
-    Input {
-        steps: Vec<Hold>,
-        until: Option<u64>,
-        decision: Option<u64>,
-    },
-    Save {
-        slot: String,
-    },
-    Load {
-        slot: String,
-    },
-    Step {
-        mask: u8,
-        frames: u16,
-    },
+    Input(Input),
+    Save { slot: String },
+    Load { slot: String },
+    Step { mask: Option<u8>, frames: u16 },
     Quit,
 }
 
@@ -77,12 +54,15 @@ struct Host {
     frame: u64,
     playing: bool,
     mask: u8,
-    steps: VecDeque<Hold>,
-    decision: Option<u64>,
+    controller: Controller,
+    timeline: u64,
 }
 
 impl Host {
-    fn tick(&mut self, mask: u8) -> Result<(), String> {
+    fn tick(&mut self) -> Result<Option<u64>, String> {
+        let (mask, decision) = self
+            .controller
+            .next_frame(|address| self.deck.bus().peek(address));
         let pad = self.deck.joypad_mut(Player::One);
         for (i, b) in BUTTONS.into_iter().enumerate() {
             pad.set_button(b, mask & (1 << i) != 0);
@@ -91,7 +71,7 @@ impl Host {
         self.mask = mask;
         let _ = self.deck.clock_frame().map_err(|e| e.to_string())?;
         self.frame += 1;
-        Ok(())
+        Ok(decision)
     }
 
     fn pixels(&mut self) -> &[u8] {
@@ -120,7 +100,7 @@ impl Host {
             STANDARD.encode((start..end).map(|a| bus.peek(a)).collect::<Vec<_>>())
         };
         let mut msg = json!({"frame": self.frame, "playing":self.playing, "mask":self.mask,
-            "ram":read(0,0x800), "cart":read(0x6000,0x8000)});
+            "timeline":self.timeline, "ram":read(0,0x800), "cart":read(0x6000,0x8000)});
         if preview {
             let mut bytes = Vec::new();
             Encoder::new(&mut bytes, 75)
@@ -132,66 +112,139 @@ impl Host {
         Ok(())
     }
 
-    fn command(&mut self, cmd: Command, batch: bool) -> Result<bool, String> {
-        match cmd {
-            Command::Play => self.playing = true,
-            Command::Pause => {
+    fn apply(&mut self, change: &Change) -> bool {
+        match change {
+            Change::Play => self.playing = true,
+            Change::Pause => {
                 self.playing = false;
-                self.steps.clear();
-                self.decision = None;
+                self.controller.clear();
                 self.mask = 0;
             }
-            Command::Input {
-                steps,
-                until,
-                decision,
-            } => {
-                if self.playing && until.is_none_or(|limit| self.frame <= limit) {
-                    self.decision = decision;
-                    self.steps = steps.into_iter().filter(|s| s.frames > 0).collect();
+            Change::Input(input) => {
+                if !self.playing
+                    || input.until.is_some_and(|until| self.frame > until)
+                    || input
+                        .timeline
+                        .is_some_and(|timeline| timeline != self.timeline)
+                {
+                    return false;
                 }
+                self.controller.replace(input);
             }
+            Change::RawHold { mask, frames } => self.controller.replace(&Input {
+                steps: vec![Hold {
+                    mask: *mask,
+                    frames: *frames,
+                    gate: None,
+                }],
+                until: None,
+                decision: None,
+                timeline: None,
+            }),
+        }
+        true
+    }
+
+    fn restore(&mut self, bytes: &[u8]) -> Result<(), String> {
+        let (pixels, state) = if let Some(body) = bytes.strip_prefix(b"NESFRAME1") {
+            let (rgba, state) = body
+                .split_at_checked(256 * 240 * 4)
+                .ok_or("Incomplete checkpoint")?;
+            (Some(rgba.to_vec()), state)
+        } else {
+            (None, bytes)
+        };
+        self.deck.load_state(state).map_err(|e| e.to_string())?;
+        self.restored_pixels = pixels;
+        self.controller.clear();
+        self.mask = 0;
+        self.timeline += 1;
+        Ok(())
+    }
+
+    fn change(&mut self, change: Change, trace: &mut Option<Recorder>) -> Result<(), String> {
+        let accepted = self.apply(&change);
+        if let Some(trace) = trace {
+            trace.control(self.frame, self.timeline, change, accepted)?;
+        }
+        Ok(())
+    }
+
+    fn advance(&mut self, trace: &mut Option<Recorder>) -> Result<(), String> {
+        let decision = self.tick()?;
+        if let Some(trace) = trace {
+            trace.frame(self, decision)?;
+        }
+        if let Some(id) = decision {
+            println!(
+                "{}",
+                json!({"event":"applied","id":id,"frame":self.frame,"timeline":self.timeline})
+            );
+        }
+        Ok(())
+    }
+
+    fn save(&mut self, slot: &str) -> Result<(), String> {
+        fs::create_dir_all("run").map_err(|e| e.to_string())?;
+        let path = format!("run/{slot}.state");
+        let tmp = format!("{path}.tmp");
+        let mut bytes = b"NESFRAME1".to_vec();
+        bytes.extend_from_slice(self.pixels());
+        self.deck
+            .save_state(&mut bytes)
+            .map_err(|e| e.to_string())?;
+        fs::write(&tmp, bytes).map_err(|e| e.to_string())?;
+        fs::rename(tmp, path).map_err(|e| e.to_string())
+    }
+
+    fn command(
+        &mut self,
+        cmd: Command,
+        batch: bool,
+        trace: &mut Option<Recorder>,
+    ) -> Result<bool, String> {
+        match cmd {
+            Command::Play => self.change(Change::Play, trace)?,
+            Command::Pause => self.change(Change::Pause, trace)?,
+            Command::Input(input) => self.change(Change::Input(input), trace)?,
             Command::Step { mask, frames } if batch => {
-                for _ in 0..frames {
-                    self.tick(mask)?;
+                if frames > 0
+                    && let Some(mask) = mask
+                {
+                    self.change(Change::RawHold { mask, frames }, trace)?;
+                }
+                if mask.is_some() || self.playing {
+                    for _ in 0..frames {
+                        self.advance(trace)?;
+                    }
                 }
             }
-            Command::Step { .. } => return Err("step requires batch mode".into()),
+            Command::Step { .. } => println!("{}", json!({"error":"step requires batch mode"})),
             Command::Save { slot } | Command::Load { slot }
                 if !["practice", "world1"].contains(&slot.as_str()) =>
             {
-                return Err("unknown save slot".into());
+                println!("{}", json!({"error":"unknown save slot"}));
             }
-            Command::Save { slot } => {
-                fs::create_dir_all("run").map_err(|e| e.to_string())?;
-                let path = format!("run/{slot}.state");
-                let tmp = format!("{path}.tmp");
-                let mut bytes = b"NESFRAME1".to_vec();
-                bytes.extend_from_slice(self.pixels());
-                self.deck
-                    .save_state(&mut bytes)
-                    .map_err(|e| e.to_string())?;
-                fs::write(&tmp, bytes).map_err(|e| e.to_string())?;
-                fs::rename(tmp, path).map_err(|e| e.to_string())?;
-                println!("{}", json!({"event":"saved","slot":slot}));
-            }
+            Command::Save { slot } => match self.save(&slot) {
+                Ok(()) => println!("{}", json!({"event":"saved","slot":slot})),
+                Err(error) => println!("{}", json!({"error":error})),
+            },
             Command::Load { slot } => {
-                let bytes = fs::read(Path::new("run").join(format!("{slot}.state")))
-                    .map_err(|e| e.to_string())?;
-                let (pixels, state) = if let Some(body) = bytes.strip_prefix(b"NESFRAME1") {
-                    let (rgba, state) = body
-                        .split_at_checked(256 * 240 * 4)
-                        .ok_or("Incomplete checkpoint")?;
-                    (Some(rgba.to_vec()), state)
-                } else {
-                    (None, bytes.as_slice())
-                };
-                self.deck.load_state(state).map_err(|e| e.to_string())?;
-                self.restored_pixels = pixels;
-                self.steps.clear();
-                self.decision = None;
-                self.mask = 0;
-                println!("{}", json!({"event":"loaded","slot":slot}));
+                let loaded = fs::read(format!("run/{slot}.state"))
+                    .map_err(|e| e.to_string())
+                    .and_then(|bytes| {
+                        self.restore(&bytes)?;
+                        Ok(bytes)
+                    });
+                match loaded {
+                    Ok(bytes) => {
+                        if let Some(trace) = trace {
+                            trace.load(self.frame, self.timeline, &bytes)?;
+                        }
+                        println!("{}", json!({"event":"loaded","slot":slot}));
+                    }
+                    Err(error) => println!("{}", json!({"error":error})),
+                }
             }
             Command::Quit => return Ok(false),
         }
@@ -203,7 +256,23 @@ fn main() -> Result<(), String> {
     let args: Vec<_> = env::args().collect();
     let rom = args
         .get(1)
-        .ok_or("usage: nes-host ROM [--headless | --batch]")?;
+        .ok_or("usage: nes-host ROM [--headless | --batch] [--record TRACE | --replay TRACE]")?;
+    let trace_path = |flag: &str| -> Result<Option<&Path>, String> {
+        args.iter()
+            .position(|arg| arg == flag)
+            .map(|index| {
+                args.get(index + 1)
+                    .filter(|arg| !arg.starts_with("--"))
+                    .map(Path::new)
+                    .ok_or_else(|| format!("{flag} requires a trace path"))
+            })
+            .transpose()
+    };
+    let record = trace_path("--record")?;
+    let replay = trace_path("--replay")?;
+    if replay.is_some() && record.is_some() {
+        return Err("Choose either --record or --replay".into());
+    }
     let batch = args.iter().any(|a| a == "--batch");
     let windowed = !batch && !args.iter().any(|a| a == "--headless");
     let mut deck = ControlDeck::with_config(Config::default().with_ram_state(RamState::AllZeros));
@@ -214,9 +283,12 @@ fn main() -> Result<(), String> {
         frame: 0,
         playing: !batch,
         mask: 0,
-        steps: VecDeque::new(),
-        decision: None,
+        controller: Controller::default(),
+        timeline: 0,
     };
+    if let Some(path) = replay {
+        return trace::replay(path, Path::new(rom), &mut host);
+    }
     let sdl = if windowed { Some(sdl2::init()?) } else { None };
     let mut canvas = if let Some(sys) = &sdl {
         let window = sys
@@ -243,12 +315,16 @@ fn main() -> Result<(), String> {
             samples: Some(1024),
         };
         let q = sys.audio()?.open_queue(None, &desired)?;
-        host.deck.set_sample_rate(q.spec().freq as f32);
         q.resume();
         Some(q)
     } else {
         None
     };
+    let sample_rate = audio.as_ref().map_or(44100.0, |q| q.spec().freq as f32);
+    host.deck.set_sample_rate(sample_rate);
+    let mut trace = record
+        .map(|path| Recorder::create(path, Path::new(rom), sample_rate, host.playing))
+        .transpose()?;
     let (tx, rx) = mpsc::channel();
     thread::spawn(move || {
         for line in io::stdin().lock().lines().map_while(Result::ok) {
@@ -263,18 +339,16 @@ fn main() -> Result<(), String> {
     let period = Duration::from_secs_f64(1.0 / 60.0988);
     let mut deadline = Instant::now();
     host.snapshot(true)?;
-    loop {
+    'session: loop {
         let commands: Vec<_> = if batch {
             vec![rx.recv().map_err(|e| e.to_string())?]
         } else {
             rx.try_iter().collect()
         };
         for cmd in commands {
-            let refresh = !matches!(cmd, Command::Input { .. });
-            match host.command(cmd, batch) {
-                Ok(false) => return Ok(()),
-                Err(e) => println!("{}", json!({"error":e})),
-                _ => {}
+            let refresh = !matches!(cmd, Command::Input(_));
+            if !host.command(cmd, batch, &mut trace)? {
+                break 'session;
             }
             if refresh {
                 if let (Some(c), Some(t)) = (&mut canvas, &mut texture) {
@@ -293,28 +367,7 @@ fn main() -> Result<(), String> {
             break;
         }
         if host.playing {
-            if let Some(g) = host.steps.front().and_then(|s| s.gate.as_ref()) {
-                let bus = host.deck.bus();
-                let x = u16::from_le_bytes([bus.peek(g.lo), bus.peek(g.hi)]);
-                if x >= g.at {
-                    host.steps.pop_front();
-                }
-            }
-            let mask = host.steps.front().map_or(0, |h| h.mask);
-            if let Some(h) = host.steps.front_mut() {
-                h.frames -= 1;
-                if h.frames == 0 {
-                    if h.gate.is_some() {
-                        host.steps.clear();
-                    } else {
-                        host.steps.pop_front();
-                    }
-                }
-            }
-            host.tick(mask)?;
-            if let Some(id) = host.decision.take() {
-                println!("{}", json!({"event":"applied","id":id,"frame":host.frame}));
-            }
+            host.advance(&mut trace)?;
             if let (Some(c), Some(t)) = (&mut canvas, &mut texture) {
                 host.present(c, t)?;
             }
@@ -332,6 +385,9 @@ fn main() -> Result<(), String> {
         if Instant::now().duration_since(deadline) > period {
             deadline = Instant::now();
         }
+    }
+    if let Some(trace) = trace {
+        trace.finish(&host)?;
     }
     Ok(())
 }

@@ -1,7 +1,8 @@
 import http from "node:http";
 import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
-import { readFileSync, existsSync } from "node:fs";
+import { readFileSync, existsSync, mkdirSync } from "node:fs";
+import { randomUUID } from "node:crypto";
 import { observe, describe, moves, outcome, rehearsal } from "./smb3.ts";
 import { findRom } from "./rom.ts";
 import { neuroBridge, jevChoice } from "./bridges.ts";
@@ -21,6 +22,7 @@ const ui = {
   move: "",
   event: "",
   frame: 0,
+  timeline: 0,
   mask: 0,
   latency: null,
   scene: "Waiting for the emulator.",
@@ -92,7 +94,7 @@ function stop() {
   clearInputs();
   const old = child;
   child = null;
-  old?.kill();
+  old?.stdin.end(JSON.stringify({ op: "quit" }) + "\n");
   bridge.stop();
   Object.assign(ui, {
     status: "Stopped",
@@ -113,11 +115,17 @@ function start() {
   const rom = findRom();
   if (!existsSync("target/debug/nes-host"))
     throw Error("Run bash scripts/setup.sh first.");
-  const p = spawn(
-    "target/debug/nes-host",
-    [rom, ...(process.env.HEADLESS === "1" ? ["--headless"] : [])],
-    { stdio: ["pipe", "pipe", "pipe"] },
-  );
+  const args = [rom];
+  if (process.env.HEADLESS === "1") args.push("--headless");
+  if (process.env.NES_RECORD === "1") {
+    mkdirSync("run/traces", { recursive: true });
+    const path = "run/traces/" + randomUUID() + ".jsonl";
+    args.push("--record", path);
+    console.log("Recording controller trace to " + path);
+  }
+  const p = spawn("target/debug/nes-host", args, {
+    stdio: ["pipe", "pipe", "pipe"],
+  });
   child = p;
   ui.status = "Starting";
   ui.event = "";
@@ -173,6 +181,7 @@ function start() {
     const initial = ui.status === "Starting";
     Object.assign(ui, {
       frame: pkt.frame,
+      timeline: pkt.timeline,
       mask: pkt.mask,
       state,
       scene: describe(state),
@@ -254,6 +263,7 @@ async function decide() {
     return;
   const rev = epoch,
     frame = ui.frame,
+    timeline = ui.timeline,
     at = latestAt,
     state = ui.state,
     actions = moves(state);
@@ -296,7 +306,12 @@ async function decide() {
       return;
     const steps = moves(ui.state)[choice][1];
     applied = { id: ++decisionId, at };
-    command("input", { steps, until: frame + 30, decision: decisionId });
+    command("input", {
+      steps,
+      until: frame + 30,
+      decision: decisionId,
+      timeline,
+    });
     ui.move = choice;
     if (choice.startsWith("jump") || choice === "stomp_right")
       lockFrame = ui.frame + steps.reduce((n, h) => n + h.frames, 0);

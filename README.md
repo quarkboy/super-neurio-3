@@ -60,6 +60,9 @@ Each fixture advances the native emulator from a known start. An independent che
 | `map-to-level` | Enter the World 1-1 panel and reach the playable level entrance. |
 | `title-to-map` | Start a one-player game from the title and move from Start to the first World 1 junction. |
 | `death-to-map` | After falling into the 1-1 pit, lose exactly one life and move to the first junction on the map. |
+| `goal-card` | Jump into the World 1-1 goal card and regain control on its cleared map panel. |
+
+The goal-card fixture plays a recorded controller approach from power-on. At frame 1892 the selected policy takes over with the card 119 pixels ahead. The score requires a new card in inventory, the in-level card-hit flag, the completion bit for 1-1, and Mario standing on the cleared tile when map input returns. Run `npm run fixture -- goal-card` for rehearsal or add `--policy=jev` to use Jev.
 
 The control room and Neuro receive distinct updates for Mario dying, the life counter changing, and map input becoming available. A standing order survives the death and map return. Jev receives its next move request when input is available. Both map fixtures verify movement between two nodes.
 
@@ -100,6 +103,6 @@ Run `node --env-file-if-exists=.env --test tests/gap-observation.test.ts` to rep
 - `scripts/batch.ts` replays frame-counted button sequences on the real core. `npm run practice` regenerates the World 1-1 checkpoint. `npm test` exercises three distinct gameplay outcomes, order replacement against a local Neuro WebSocket server, and Jev request/response handling against a test double. The replay test compares SDL and batch frame by frame, replays the same trace ten times, and checks that a damaged trace fails.
 - `web/` holds the operator and OBS views. Both consume the same frame-numbered session state.
 
-Verified gameplay targets cover entering World 1-1, stomping its first Goomba, and crossing a four-tile pit from a prepared approach. Other areas can run in the emulator. The adapter currently reports a subset of actor names, models horizontal metatile solidity, and has limited title/map actions. Vertical terrain, specialized minigames, and later-world tactics need additional game-specific decoding and playtesting.
+Verified gameplay targets include entering World 1-1, stomping its first Goomba, crossing a four-tile pit, recovering from a death and collecting the goal card from a prepared approach. The card trial follows the automatic return until the cleared 1-1 panel accepts map input again. Other areas can run in the emulator. The adapter currently reports a subset of actor names, models horizontal metatile solidity, and has limited title/map actions. Vertical terrain, specialized minigames, and later-world tactics need additional game-specific decoding and playtesting.
 
 References include [TetaNES](https://github.com/lukexor/tetanes), the [US PRG1 disassembly](https://github.com/captainsouthbird/smb3), the [Neuro protocol](https://github.com/VedalAI/neuro-sdk/blob/main/API/SPECIFICATION.md), and [Jev Choice](https://docs.typesafe.ai/primitives/choice).

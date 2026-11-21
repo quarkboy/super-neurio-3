@@ -1,4 +1,4 @@
-import { toWorld1Panel } from "./routes.ts";
+import { toWorld1Encounter, toWorld1Panel } from "./routes.ts";
 
 const gapApproach = [
   [130, 37],
@@ -20,10 +20,39 @@ const gapApproach = [
   [130, 54],
 ];
 
+// Replay the approach using only NES inputs. The scored trial begins before
+// contact, on the ground with the goal card 119 pixels to Mario's right.
+const runningHops = (count) =>
+  Array.from({ length: count }, () => [
+    [130, 1],
+    [131, 18],
+  ]).flat();
+const goalApproach = [
+  ...toWorld1Encounter,
+  ...gapApproach,
+  [130, 13],
+  [131, 18],
+  [130, 117],
+  ...runningHops(11),
+  [130, 1],
+  [131, 5],
+  [130, 24],
+  ...runningHops(9),
+  [130, 10],
+  ...runningHops(7),
+  [130, 10],
+];
+
 // These checks read PRG1 RAM independently of the decoder, Jev and outcome narration.
 export function evidence(packet) {
   const ram = Buffer.from(packet.ram, "base64");
+  const cart = Buffer.from(packet.cart, "base64");
   return {
+    endCardFlag: cart[0x1974],
+    firstCard: cart[0x1d9c],
+    panelColumn: cart[0x1d04], // Mario's Map_Completions entry for X=$40
+    mapTile: ram[0xe5],
+    entered11: cart[0x1976] === 32 && cart[0x1978] === 0 && cart[0x197a] === 64,
     renderer: ram[0x100],
     mapOperation: ram[0x729],
     mapTravel: ram[0x7b],
@@ -62,6 +91,45 @@ function reachedFirstJunction(s, history) {
   );
 }
 export const fixtures = {
+  "goal-card": {
+    slot: null,
+    prefix: goalApproach,
+    order: "Collect the goal card and return to the map.",
+    limit: 640,
+    start: (s) =>
+      s.world === 1 &&
+      s.entered11 &&
+      s.tileset === 1 &&
+      s.x === 2569 &&
+      s.y === 384 &&
+      !s.air &&
+      !s.dying &&
+      s.endCardFlag === 0 &&
+      s.firstCard === 0 &&
+      !(s.panelColumn & 0x80),
+    success: (s, history) =>
+      s.world === 1 &&
+      s.tileset === 0 &&
+      s.renderer === 0xc0 &&
+      s.mapOperation === 13 &&
+      s.mapTravel === 0 &&
+      s.mapX === 64 &&
+      s.mapY === 32 &&
+      s.mapTile === 0 &&
+      !!(s.panelColumn & 0x80) &&
+      s.lives === history[0].lives &&
+      [1, 2, 3].includes(s.firstCard) &&
+      history[0].firstCard === 0 &&
+      !(history[0].panelColumn & 0x80) &&
+      history.some(
+        (f) =>
+          f.tileset === 1 &&
+          f.entered11 &&
+          !!(f.endCardFlag & 0x80) &&
+          f.firstCard === s.firstCard,
+      ),
+    goal: "Collect a new card in 1-1, retain it and regain map control on Mario's cleared 1-1 panel.",
+  },
   "title-to-map": {
     slot: null,
     prefix: [[0, 120]],

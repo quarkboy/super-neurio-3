@@ -11,6 +11,7 @@ const forms = [
   "Hammer",
 ];
 const actors = {
+  0x41: "goal card",
   11: "1-Up mushroom",
   13: "Super Mushroom",
   108: "green Koopa",
@@ -104,11 +105,33 @@ export function observe(packet) {
   const mapOp = r[0x729];
   if (mode === "map") {
     const phase = mapPhase(r, mapOp);
-    return { ...base, phase, mapOp, x: coord(0x79, 0x77), y: r[0x75] };
+    const x = coord(0x79, 0x77),
+      y = r[0x75];
+    const cleared11 =
+      phase === "map-ready" &&
+      base.world === 1 &&
+      x === 64 &&
+      y === 32 &&
+      r[0xe5] === 0 &&
+      !!(cart[0x1d04] & 0x80);
+    return {
+      ...base,
+      phase,
+      mapOp,
+      x,
+      y,
+      ...(cleared11 ? { clearedPanel: "1-1" } : {}),
+    };
   }
   if (mode !== "level") return { ...base, phase: mode };
   const x = coord(0x90, 0x75),
     y = coord(0xa2, 0x87);
+  const in11 =
+    base.world === 1 &&
+    r[0x70a] === 1 &&
+    cart[0x1976] === 32 &&
+    cart[0x1978] === 0 &&
+    cart[0x197a] === 64;
   const nearby = [];
   for (let i = 0; i < 8; i++) {
     const state = r[0x661 + i],
@@ -149,19 +172,18 @@ export function observe(packet) {
   }
   return {
     ...base,
-    phase: r[0xf1]
-      ? "dying"
-      : r[0xce]
-        ? "level-halted"
-        : // Player_XStart is zero during the verified 1-1 entrance initialization.
-          r[0x70a] === 1 &&
-            base.world === 1 &&
-            cart[0x1976] === 32 &&
-            cart[0x1978] === 0 &&
-            cart[0x197a] === 64 &&
-            !r[0xeb]
-          ? "stage-entry"
-          : "level-play",
+    ...(in11 ? { stage: "1-1" } : {}),
+    phase:
+      cart[0x1974] & 0x80
+        ? "course-clear"
+        : r[0xf1]
+          ? "dying"
+          : r[0xce]
+            ? "level-halted"
+            : // Player_XStart is zero during the verified 1-1 entrance initialization.
+              in11 && !r[0xeb]
+              ? "stage-entry"
+              : "level-play",
     ...(r[0xf1]
       ? {
           death:
@@ -186,6 +208,8 @@ export function observe(packet) {
 export function describe(s) {
   if (!s) return "Waiting for the emulator.";
   switch (s.phase) {
+    case "course-clear":
+      return "Mario collected the goal card. The course-clear sequence is playing.";
     case "world-intro":
       return `World ${s.world} is opening. Map control will follow.`;
     case "map-return":
@@ -211,6 +235,8 @@ export function describe(s) {
     case "level-halted":
       return "Play is temporarily halted.";
   }
+  if (s.clearedPanel === "1-1")
+    return "The World 1-1 panel is cleared. Mario is back on the map.";
   if (s.mode === "map")
     return `World ${s.world} map. Mario is at (${s.x}, ${s.y}). Choose a direction or enter a stage.`;
   if (s.mode === "title")
@@ -266,6 +292,12 @@ const hold = (mask, frames) => ({ mask, frames });
 export function canDecide(s) {
   return ["title", "map-ready", "inventory", "level-play"].includes(s.phase);
 }
+export function awaitingGoalPanel(order, origin) {
+  return (
+    origin?.stage === "1-1" &&
+    /^collect the goal card and return to the map[.!]?$/i.test(order)
+  );
+}
 export function moves(s) {
   const list = { wait: ["Release the controller briefly", [hold(0, 15)]] };
   if (s.phase && !canDecide(s)) return list;
@@ -286,8 +318,10 @@ export function moves(s) {
       ["up", 16],
       ["down", 32],
       ["enter", 1],
-    ])
+    ]) {
+      if (name === "enter" && s.clearedPanel) continue;
       list[name] = ["Map " + name, [hold(mask, 3), hold(0, 14)]];
+    }
   }
   if (s.mode === "level" && !s.halted) {
     for (const [name, dir] of [
@@ -300,6 +334,27 @@ export function moves(s) {
           "Running jump " + name,
           [hold(dir | 2, 1), hold(dir | 3, 18), hold(dir | 2, 9)],
         ];
+    }
+    const card = s.nearby.find((a) => a.id === 0x41 && a.state === 2);
+    if (
+      s.grounded &&
+      s.vx >= 0 &&
+      card &&
+      card.dx >= 42 &&
+      card.dx <= 128 &&
+      card.dy === -48
+    ) {
+      list.jump_to_card = [
+        "Run right and jump into the goal card to collect it. The game then returns to the map automatically.",
+        [
+          hold(130, 1),
+          {
+            ...hold(130, 75),
+            gate: { lo: 0x90, hi: 0x75, at: s.x + card.dx - 47 },
+          },
+          ...list.jump_right[1].slice(1),
+        ],
+      ];
     }
     const enemy = s.nearby.find(
       (a) =>
@@ -390,6 +445,9 @@ export function rehearsal(order, s, options) {
   if (/(stop|wait|still)/.test(t)) return "wait";
   if (/(left|away|turn around|back)/.test(t)) return first("run_left");
   const a = s.nearby.find((a) => a.dx >= 0 && a.state === 2);
+  if (t.includes("collect the goal card")) {
+    return first("jump_to_card", "run_right");
+  }
   if (/stomp|squash/.test(t) && options.stomp_right) return "stomp_right";
   if (/gap|pit/.test(t) && options.jump_at_edge) return "jump_at_edge";
   if (/(stomp|jump over)/.test(t) && a && a.dx > 12 && a.dx < 90)

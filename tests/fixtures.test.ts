@@ -19,6 +19,7 @@ test("named encounters have independent goals and a replayable failure window", 
     "map-to-level",
     "title-to-map",
     "death-to-map",
+    "goal-card",
   ]) {
     const trial = run("fixture", name);
     assert.equal(trial.status, 0, trial.stderr);

@@ -4,7 +4,14 @@ import { createInterface } from "node:readline";
 import { readFileSync, existsSync } from "node:fs";
 import { decisionOptions, selectMove, validateMove } from "./policy.ts";
 import { DecisionTrace } from "./decision-trace.ts";
-import { observe, describe, outcome, gapOnFrame, canDecide } from "./smb3.ts";
+import {
+  observe,
+  describe,
+  outcome,
+  gapOnFrame,
+  canDecide,
+  awaitingGoalPanel,
+} from "./smb3.ts";
 import { annotatedFrame } from "./frame-overlay.ts";
 import { findRom } from "./rom.ts";
 import { neuroBridge } from "./bridges.ts";
@@ -232,6 +239,7 @@ function start() {
         ui.order &&
         prev.mode === "level" &&
         state.mode !== "level" &&
+        !awaitingGoalPanel(ui.order, origin) &&
         prev.phase !== "dying" &&
         result !== "Mario lost a life."
       )
@@ -264,10 +272,12 @@ function start() {
       ui.event = result;
       const done =
         ui.order &&
-        ((result.includes("stomped") &&
-          /^(stomp|squash) (it|the goomba|that goomba)[.!]?$/i.test(
-            ui.order,
-          )) ||
+        ((state.clearedPanel === "1-1" &&
+          awaitingGoalPanel(ui.order, origin)) ||
+          (result.includes("stomped") &&
+            /^(stomp|squash) (it|the goomba|that goomba)[.!]?$/i.test(
+              ui.order,
+            )) ||
           (result.includes("collected a coin") &&
             /^(get|collect|grab) (a|one|that) coin[.!]?$/i.test(ui.order)) ||
           (prev?.form === "Small" &&

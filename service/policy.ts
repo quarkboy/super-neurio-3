@@ -1,4 +1,4 @@
-import { canDecide, moves, rehearsal } from "./smb3.ts";
+import { awaitingGoalPanel, canDecide, moves, rehearsal } from "./smb3.ts";
 import { jevChoice } from "./bridges.ts";
 
 // Live play and frame-stepped trials offer and revalidate exactly the same choices.
@@ -32,7 +32,14 @@ export function validateMove(observation, timeline, now, choice) {
     (now.state.phase && !canDecide(now.state))
   )
     return { reason: "control phase changed" };
-  if (choice === "complete") return {};
+  if (choice === "complete") {
+    if (
+      awaitingGoalPanel(observation.order, observation.when_ordered) &&
+      now.state.clearedPanel !== "1-1"
+    )
+      return { reason: "waiting for the cleared 1-1 panel" };
+    return {};
+  }
   const current = moves(now.state);
   if (!Object.hasOwn(current, choice))
     return { reason: "move no longer available" };

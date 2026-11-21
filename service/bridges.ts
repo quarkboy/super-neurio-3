@@ -1,0 +1,121 @@
+export function neuroBridge(url, accept, current, status) {
+  let socket,
+    retry,
+    active = false;
+  function send(command, data?) {
+    if (socket?.readyState === WebSocket.OPEN)
+      socket.send(
+        JSON.stringify({ command, game: "Super Mario Bros. 3", data }),
+      );
+  }
+  const context = (message, silent = false) =>
+    send("context", { message, silent });
+  function connect() {
+    if (!active || !url) return;
+    status("Connecting");
+    let ws;
+    try {
+      ws = new WebSocket(url);
+    } catch {
+      status("Invalid endpoint");
+      return;
+    }
+    socket = ws;
+    ws.onopen = () => {
+      if (socket !== ws) return;
+      send("startup");
+      send("actions/register", {
+        actions: [
+          {
+            name: "give_order",
+            description:
+              "Tell Mario what you want him to do. A new order replaces the last one.",
+            schema: {
+              type: "object",
+              properties: { instruction: { type: "string" } },
+              required: ["instruction"],
+            },
+          },
+        ],
+      });
+      status("Connected");
+      context(current());
+    };
+    const seen = new Map();
+    ws.onmessage = (e) => {
+      if (socket !== ws) return;
+      let msg;
+      try {
+        msg = JSON.parse(e.data);
+      } catch {
+        return;
+      }
+      if (msg.command !== "action" || typeof msg.data?.id !== "string") return;
+      const { id, name, data } = msg.data;
+      if (seen.has(id)) {
+        send("action/result", seen.get(id));
+        return;
+      }
+      let result;
+      try {
+        if (name !== "give_order") throw Error("Unknown action.");
+        accept(JSON.parse(data).instruction, "Neuro");
+        result = { id, success: true, message: "Order accepted." };
+      } catch (e) {
+        result = { id, success: false, message: e.message };
+      }
+      seen.set(id, result);
+      if (seen.size > 256) seen.delete(seen.keys().next().value);
+      send("action/result", result);
+    };
+    ws.onerror = () => {};
+    ws.onclose = () => {
+      if (socket !== ws) return;
+      status("Disconnected");
+      if (active) retry = setTimeout(connect, 2000);
+    };
+  }
+  return {
+    context,
+    start() {
+      active = true;
+      connect();
+    },
+    stop() {
+      active = false;
+      clearTimeout(retry);
+      const ws = socket;
+      socket = null;
+      ws?.close();
+      status(url ? "Disconnected" : "Unconfigured");
+    },
+  };
+}
+
+export async function jevChoice(state, options, signal) {
+  const res = await fetch("https://api.typesafe.ai/v1/systemone", {
+    method: "POST",
+    signal,
+    headers: {
+      "content-type": "application/json",
+      authorization: "Bearer " + process.env.TYPESAFE_API_KEY,
+    },
+    body: JSON.stringify({
+      model: process.env.JEV_MODEL || "jev-1.14.0",
+      state,
+      questions: {
+        move: {
+          type: "choice",
+          instructions:
+            "Which next controller move best follows the quoted order given Mario's current state? Pick complete only with observed evidence the wish has already happened. In terrain rows the player starts at column 2, row 2; # is solid, = a platform, . passable, ? unknown.",
+          criteria: options,
+        },
+      },
+    }),
+  });
+  if (!res.ok) throw Error("Jev returned HTTP " + res.status);
+  const answer = (await res.json()).answers?.move?.choice;
+  if (!Object.hasOwn(options, answer))
+    throw Error("Jev returned an unknown move.");
+  return answer;
+}

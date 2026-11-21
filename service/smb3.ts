@@ -1,0 +1,232 @@
+// RAM symbols for the US PRG1 revision, named in Captain Southbird's disassembly.
+export const payloadHash =
+  "959fdd32c71735d6fb2bd16a646d39f4ee65623273dd035e6a968e991bd13ef8";
+const forms = [
+  "Small",
+  "Super",
+  "Fire",
+  "Raccoon",
+  "Frog",
+  "Tanooki",
+  "Hammer",
+];
+const actors = {
+  11: "1-Up mushroom",
+  13: "Super Mushroom",
+  108: "green Koopa",
+  109: "red Koopa",
+  114: "Goomba",
+  115: "Paragoomba",
+  116: "Paragoomba",
+};
+const signed = (n) => (n < 128 ? n : n - 256);
+
+export function observe(packet) {
+  const r = Buffer.from(packet.ram, "base64"),
+    cart = Buffer.from(packet.cart, "base64");
+  const coord = (lo, hi) => r[lo] + 256 * r[hi];
+  const mode =
+    r[0x100] === 0x20
+      ? "title"
+      : ![0xc0, 0x80].includes(r[0x100])
+        ? "transition"
+        : r[0x70a] === 0
+          ? "map"
+          : "level";
+  const base = {
+    mode,
+    world: r[0x727] + 1,
+    lives: r[0x736],
+    coins: cart[0x1da2],
+  };
+  if (mode === "map") return { ...base, x: coord(0x79, 0x77), y: r[0x75] };
+  if (mode !== "level") return base;
+  const x = coord(0x90, 0x75),
+    y = coord(0xa2, 0x87);
+  const nearby = [];
+  for (let i = 0; i < 8; i++) {
+    const state = r[0x661 + i],
+      id = r[0x671 + i];
+    const dx = coord(0x91 + i, 0x76 + i) - x,
+      dy = coord(0xa3 + i, 0x88 + i) - y;
+    if (state && Math.abs(dx) <= 240 && Math.abs(dy) <= 208)
+      nearby.push({
+        slot: i,
+        id,
+        name: actors[id] ?? "actor " + id,
+        state,
+        dx,
+        dy,
+        vx: signed(r[0xbe + i]) / 16,
+      });
+  }
+  nearby.sort((a, b) => Math.abs(a.dx) - Math.abs(b.dx));
+  // Horizontal stages store 16 x 27 metatiles per screen. A vertical stage has a different layout.
+  const terrain = [];
+  if (!r[0x3ef]) {
+    for (let row = -2; row <= 4; row++) {
+      let line = "";
+      for (let col = -2; col <= 7; col++) {
+        const tx = Math.floor((x + 8) / 16) + col,
+          ty = Math.floor(y / 16) + row;
+        const offset = Math.floor(tx / 16) * 432 + ty * 16 + (tx % 16);
+        if (tx < 0 || ty < 0 || ty >= 27 || offset >= 6480) {
+          line += "?";
+          continue;
+        }
+        const tile = cart[offset],
+          q = tile >> 6;
+        line +=
+          tile >= cart[0x1e98 + q] ? "#" : tile >= cart[0x1e94 + q] ? "=" : ".";
+      }
+      terrain.push(line);
+    }
+  }
+  return {
+    ...base,
+    x,
+    y,
+    vx: signed(r[0xbd]) / 16,
+    vy: signed(r[0xcf]) / 16,
+    grounded: !r[0xd8],
+    form: forms[r[0xed]] ?? "unknown",
+    halted: !!r[0xce],
+    nearby,
+    terrain,
+  };
+}
+
+export function describe(s) {
+  if (!s) return "Waiting for the emulator.";
+  if (s.mode === "map")
+    return `World ${s.world} map. Mario is at (${s.x}, ${s.y}). Choose a direction or enter a stage.`;
+  if (s.mode === "title")
+    return "At the title. Press Start to begin a one-player game.";
+  if (s.mode !== "level") return "The scene is changing.";
+  const a = s.nearby.find((a) => a.state < 6);
+  return (
+    `${s.form} Mario is ${s.grounded ? "on the ground" : s.vy < 0 ? "rising" : "falling"}` +
+    (a
+      ? ` with a ${a.name} ${Math.abs(a.dx)} pixels to the ${a.dx < 0 ? "left" : "right"}`
+      : " with no nearby active actors") +
+    "."
+  );
+}
+
+const hold = (mask, frames) => ({ mask, frames });
+export function moves(s) {
+  const list = { wait: ["Release the controller briefly", [hold(0, 15)]] };
+  if (s.mode === "title")
+    list.start = ["Press Start once", [hold(8, 2), hold(0, 12)]];
+  if (s.mode === "map") {
+    for (const [name, mask] of [
+      ["left", 64],
+      ["right", 128],
+      ["up", 16],
+      ["down", 32],
+      ["enter", 1],
+    ])
+      list[name] = ["Map " + name, [hold(mask, 3), hold(0, 14)]];
+  }
+  if (s.mode === "level" && !s.halted) {
+    for (const [name, dir] of [
+      ["left", 64],
+      ["right", 128],
+    ]) {
+      list["run_" + name] = ["Hold B and run " + name, [hold(dir | 2, 30)]];
+      if (s.grounded)
+        list["jump_" + name] = [
+          "Running jump " + name,
+          [hold(dir | 2, 1), hold(dir | 3, 18), hold(dir | 2, 9)],
+        ];
+    }
+    const enemy = s.nearby.find(
+      (a) =>
+        a.name === "Goomba" &&
+        a.state === 2 &&
+        a.dx >= 50 &&
+        a.dx <= 150 &&
+        Math.abs(a.dy) <= 24,
+    );
+    if (s.grounded && enemy) {
+      const holdA =
+        enemy.dx > 125 ? 18 : enemy.dx > 100 ? 9 : enemy.dx > 72 ? 4 : 1;
+      list.stomp_right = [
+        "Aim a running hop to land on the approaching Goomba",
+        [hold(130, 1), hold(131, holdA), hold(130, 28)],
+      ];
+    }
+    if (s.grounded && s.vx >= 0 && s.terrain.length) {
+      const feet = s.terrain[4]; // Mario's origin is 32 px above his feet.
+      const gap = feet.indexOf(".", 3);
+      if (
+        gap >= 3 &&
+        feet[2] === "#" &&
+        /^[#=]+$/.test(feet.slice(2, gap)) &&
+        s.terrain[5][gap] !== "#"
+      ) {
+        const edge = (Math.floor((s.x + 8) / 16) + gap - 2) * 16;
+        list.jump_at_edge = [
+          "Run right and jump just before the approaching drop",
+          [
+            { ...hold(130, 55), gate: { lo: 0x90, hi: 0x75, at: edge - 24 } },
+            hold(131, 18),
+            hold(130, 10),
+          ],
+        ];
+      }
+    }
+    list.duck = ["Hold down", [hold(32, 24)]];
+    if (s.grounded)
+      list.jump_up = [
+        "Jump straight up",
+        [hold(0, 1), hold(1, 18), hold(0, 9)],
+      ];
+  }
+  return list;
+}
+
+export function outcome(before, after) {
+  if (!before) return "";
+  if (after.lives < before.lives && before.mode !== "title")
+    return "Mario lost a life.";
+  if (before.mode !== after.mode) return describe(after);
+  if (after.mode !== "level") return "";
+  if (before.form !== after.form)
+    return "Mario changed to " + after.form + " form.";
+  if (before.coins !== after.coins) return "Mario collected a coin.";
+  for (const a of after.nearby) {
+    if (
+      a.state === 7 &&
+      before.nearby.some(
+        (b) => b.slot === a.slot && b.id === a.id && b.state === 2,
+      )
+    )
+      return "Mario stomped a " + a.name + ".";
+  }
+  return "";
+}
+
+// This limited, local controller makes the integration testable without an API account.
+export function rehearsal(order, s, options) {
+  const t = order.toLowerCase();
+  const first = (...names) =>
+    names.find((n) => Object.hasOwn(options, n)) ?? "wait";
+  if (s.mode === "title") return first("start");
+  if (s.mode === "map")
+    return first(
+      ...["enter", "up", "down", "left", "right"].filter((n) => t.includes(n)),
+    );
+  if (s.mode !== "level") return "wait";
+  if (/(stop|wait|still)/.test(t)) return "wait";
+  if (/(left|away|turn around|back)/.test(t)) return first("run_left");
+  const a = s.nearby.find((a) => a.dx >= 0 && a.state === 2);
+  if (/stomp|squash/.test(t) && options.stomp_right) return "stomp_right";
+  if (/gap|pit/.test(t) && options.jump_at_edge) return "jump_at_edge";
+  if (/(stomp|jump over)/.test(t) && a && a.dx > 12 && a.dx < 90)
+    return first("jump_right", "run_right");
+  if (/jump/.test(t) && !/over/.test(t))
+    return first(/up|block/.test(t) ? "jump_up" : "jump_right", "run_right");
+  if (/right|run|go|stomp|jump|forward/.test(t)) return first("run_right");
+  return "wait";
+}

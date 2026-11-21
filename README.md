@@ -1,0 +1,48 @@
+# Neuro plays Super Mario Bros. 3
+
+A local NES integration for Neuro-sama. Neuro gives a free-form order, Jev picks a short controller move using decoded game state, and the native host applies its buttons on emulated frames. A limited local rehearsal controller exercises the same pipeline without credentials.
+
+## Play the first encounter
+
+In Fedora WSL, run `npm start` from the project root. Open [the control room](http://localhost:8787), press **Start**, then **Pause** and **Load World 1-1**. The practice point has Small Mario moving toward the first Goomba. While paused, send **Stomp it**, **Jump over the Goomba**, or **Turn around and run away**, then press **Resume**. Pause and reload the same state between attempts. A replacement order interrupts the previous controller move.
+
+The native SDL window renders the full-rate game and plays its audio. The web monitor shows a lower-rate preview. **Take manual control** enables keyboard or a standard-mapped browser gamepad while the control room has focus. Arrow keys move, Z presses A, X presses B, Enter presses Start, and left Shift presses Select. **Save checkpoint** and **Load checkpoint** use a separate operator slot.
+
+## Setup on a fresh checkout
+
+Use a recent Rust toolchain, SDL2 development libraries (Fedora package `SDL2-devel`), Git, and Node.js 22.18 or newer with npm. Create `roms/` and place your own US PRG1 SMB3 iNES cartridge there, or set `ROM_PATH` in your local `.env` to an existing file. The adapter checks mapper 4 and the SHA-256 of the PRG+CHR payload. Run:
+
+```sh
+(umask 077 && cp -n .env.example .env)
+bash scripts/setup.sh
+npm test
+npm start
+```
+
+Keep API keys in the ignored `.env` file. The tracked `.env.example` lists the supported settings with blank credential fields. Gary manages its OpenRouter credentials in its own local profile.
+
+Setup creates a local TetaNES checkout on the `neuro-integration` branch at upstream commit `344b607bb40fcbc021d7d965d25661d4885858f5`, builds the host, installs the protocol test dependency, and generates the World 1-1 save through normal controller inputs. Rerunning setup preserves an existing emulator checkout. ROMs, checkpoints, runtime output, credentials, and the emulator checkout are ignored by the parent repository.
+
+In this workspace the console can also run as a transient Fedora user service. Use `bash scripts/console-service.sh` to start it after a shutdown, `systemctl --user restart neuro-mario-console` after changing configuration, and `systemctl --user stop neuro-mario-console` to close it. Use one console instance per workspace. For a machine without a display or audio device, set `HEADLESS=1` in `.env`.
+
+## Connect live services
+
+Set `NEURO_SDK_WS_URL` to the WebSocket endpoint supplied for your session (or a local SDK simulator). Set `TYPESAFE_API_KEY` and optionally `JEV_MODEL` in `.env`. Restart the service, start the emulator, and select **Jev** in the console. The application defaults to local rehearsal at launch.
+
+The Neuro bridge registers `give_order({instruction})`, acknowledges validated actions immediately, sends significant outcomes as context, and refreshes quiet scene context during play. Jev receives the original order, the initial and latest observations, and the available moves. The service accepts one decision request at a time. Pause, load, manual takeover and replacement orders invalidate pending work. Replies older than 30 emulated frames expire. Each move has a bounded button sequence. The displayed latency runs from receipt of the observation until the emulator acknowledges applying the decision. The 250 ms setting controls the minimum request interval.
+
+## OBS
+
+Capture the game window and its audio. On a 1920×1080 scene, size the game to 1440×1080 on the left. Add [the stream sidebar](http://localhost:8787/overlay) as a 480×1080 Browser Source at X = 1440, Y = 0. Set its frame rate to 30 or 60. It displays the order, actual NES inputs, last outcome and observed scene. If your Windows capture backend cannot select a WSLg window, use a display capture cropped to the game window.
+
+## Development
+
+- `src/main.rs` drives TetaNES, peeks CPU and cartridge memory without side effects, outputs frame snapshots, and accepts timed input, conditional takeoff, save/load, and deterministic batch-step commands. Its line-delimited JSON interface uses stdin/stdout.
+- `service/smb3.ts` maps RAM to the scene, Mario, nearby actors, and horizontal-level terrain. It defines the moves that Jev can choose and the limited rehearsal rules. A new game can reuse the native host and supply its own decoder and moves.
+- `service/server.ts` owns the session, order lifecycle, loopback HTTP console, and event stream. `service/bridges.ts` implements the Neuro WebSocket and Jev Choice interfaces.
+- `scripts/batch.ts` replays frame-counted button sequences on the real core. `npm run practice` regenerates the World 1-1 checkpoint. `npm test` exercises three distinct gameplay outcomes, order replacement against a local Neuro WebSocket server, and Jev request/response handling against a test double.
+- `web/` holds the operator and OBS views. Both consume the same frame-numbered session state.
+
+The first encounter in World 1-1 is the verified gameplay target. Other areas can run in the emulator. The adapter currently reports a subset of actor names, models horizontal metatile solidity, and has limited title/map actions. Vertical terrain, specialized minigames, and later-world tactics need additional game-specific decoding and playtesting.
+
+References include [TetaNES](https://github.com/lukexor/tetanes), the [US PRG1 disassembly](https://github.com/captainsouthbird/smb3), the [Neuro protocol](https://github.com/VedalAI/neuro-sdk/blob/main/API/SPECIFICATION.md), and [Jev Choice](https://docs.typesafe.ai/primitives/choice).

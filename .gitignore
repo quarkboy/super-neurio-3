@@ -1,0 +1,17 @@
+# Private configuration
+.env
+.env.*
+!/.env.example
+.env~
+
+# Local game data and recordings
+/roms/
+/run/
+*.[nN][eE][sS]
+*.state
+*.sav
+
+# Downloaded dependencies and build output
+/vendor/
+/target/
+node_modules/

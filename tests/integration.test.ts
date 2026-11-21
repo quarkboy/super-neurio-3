@@ -1,0 +1,149 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { once } from "node:events";
+import { spawn } from "node:child_process";
+import { setTimeout as sleep } from "node:timers/promises";
+import { WebSocketServer } from "ws";
+import { batch, step } from "../scripts/batch.ts";
+import { moves } from "../service/smb3.ts";
+import { jevChoice } from "../service/bridges.ts";
+
+test("practice state reproduces three different controller outcomes", async () => {
+  const load = { op: "load", slot: "world1" };
+  const s = (await batch([load])).at(-1);
+  assert.equal(s.x, 53);
+  assert.equal(s.grounded, true);
+  assert.equal(s.nearby[0].name, "Goomba");
+  assert.equal(s.terrain[4], "##########");
+  const m = moves(s).stomp_right[1],
+    stomp = await batch([
+      load,
+      ...m.map((h) => step(h.mask, h.frames)),
+      ...Array.from({ length: 8 }, () => step(130, 2)),
+    ]);
+  assert.ok(
+    stomp.some((v) => v.nearby?.some((a) => a.state === 7)),
+    "Goomba squashed",
+  );
+  const over = await batch([
+    load,
+    step(130, 30),
+    ...moves(s).jump_right[1].map((h) => step(h.mask, h.frames)),
+    step(130, 20),
+  ]);
+  assert.ok(
+    over.at(-1).nearby.some((a) => a.dx < 0 && a.state === 2),
+    "passed a live Goomba",
+  );
+  const back = await batch([load, step(66, 55), load]);
+  assert.ok(back.at(-2).x < s.x);
+  assert.equal(back.at(-1).x, s.x);
+});
+
+test("Jev sends a typed Choice and rejects an unoffered answer", async (t) => {
+  const options = { wait: "Release buttons", run_right: "Run right" };
+  let choice = "run_right";
+  t.mock.method(globalThis, "fetch", async (url, opt) => {
+    assert.equal(url, "https://api.typesafe.ai/v1/systemone");
+    const req = JSON.parse(opt.body);
+    assert.deepEqual(req.questions.move.criteria, options);
+    assert.equal(req.state.order, "Try running");
+    return Response.json({ answers: { move: { choice } } });
+  });
+  assert.equal(
+    await jevChoice(
+      { order: "Try running" },
+      options,
+      new AbortController().signal,
+    ),
+    "run_right",
+  );
+  choice = "teleport";
+  await assert.rejects(
+    jevChoice({ order: "Try running" }, options, new AbortController().signal),
+  );
+});
+
+test("real host, console and Neuro protocol work together", async (t) => {
+  const ws = new WebSocketServer({ port: 0, host: "127.0.0.1" });
+  await once(ws, "listening");
+  const messages = [];
+  let peer;
+  ws.on("connection", (s) => {
+    peer = s;
+    s.on("message", (data) => messages.push(JSON.parse(data)));
+  });
+  const port = 20000 + (process.pid % 18000),
+    base = "http://127.0.0.1:" + port;
+  const p = spawn(process.execPath, ["service/server.ts"], {
+    env: {
+      ...process.env,
+      PORT: String(port),
+      HEADLESS: "1",
+      TYPESAFE_API_KEY: "",
+      NEURO_SDK_WS_URL: "ws://127.0.0.1:" + ws.address().port,
+    },
+    stdio: ["ignore", "pipe", "inherit"],
+  });
+  t.after(async () => {
+    const done = once(p, "exit");
+    p.kill();
+    await done;
+    ws.close();
+  });
+  await once(p.stdout, "data");
+  const ctrl = async (op, data = {}) => {
+    const res = await fetch(base + "/control", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ op, ...data }),
+    });
+    assert.equal(res.status, 200, await res.text());
+  };
+  async function until(condition) {
+    let s;
+    for (let i = 0; i < 160; i++) {
+      s = await (await fetch(base + "/state")).json();
+      if (condition(s)) return s;
+      await sleep(35);
+    }
+    assert.fail("Timed out: " + JSON.stringify(s));
+  }
+  assert.equal((await fetch(base + "/overlay")).status, 200);
+  await ctrl("start");
+  await until(() => messages.some((m) => m.command === "actions/register"));
+  assert.equal(messages[0].command, "startup");
+  await ctrl("pause");
+  await ctrl("load", { slot: "world1" });
+  await until((s) => s.status === "Paused" && s.state?.x === 53);
+  assert.equal(
+    (await (await fetch(base + "/frame.jpg")).arrayBuffer()).byteLength > 2000,
+    true,
+  );
+  await ctrl("resume");
+  const action = (id, instruction) =>
+    peer.send(
+      JSON.stringify({
+        command: "action",
+        data: { id, name: "give_order", data: JSON.stringify({ instruction }) },
+      }),
+    );
+  action("a", "Run right");
+  await until(
+    (s) => s.source === "Neuro" && s.move === "run_right" && s.latency != null,
+  );
+  action("b", "Turn around and run away");
+  await until((s) => s.move === "run_left");
+  assert.ok(
+    messages.some(
+      (m) =>
+        m.command === "action/result" && m.data.id === "b" && m.data.success,
+    ),
+  );
+  await ctrl("manual", { enabled: true });
+  await ctrl("pad", { mask: 65 });
+  await until((s) => s.mask === 65);
+  await until((s) => s.mask === 0);
+  await ctrl("stop");
+  await until((s) => s.status === "Stopped" && s.order === "");
+});

@@ -1,0 +1,16 @@
+[package]
+name = "nes-host"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+tetanes-core = { path = "vendor/tetanes/tetanes-core" }
+sdl2 = "0.38"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+base64 = "0.22"
+jpeg-encoder = "0.6"
+
+[profile.dev]
+opt-level = 2

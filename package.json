@@ -1,0 +1,16 @@
+{
+  "name": "neuro-mario-3",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "start": "node --env-file-if-exists=.env service/server.ts",
+    "practice": "node --env-file-if-exists=.env scripts/practice.ts",
+    "test": "node --env-file-if-exists=.env --test tests/*.test.ts"
+  },
+  "devDependencies": {
+    "ws": "^8.23.0"
+  }
+}

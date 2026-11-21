@@ -1,19 +1,5 @@
 import { batch, step } from "./batch.ts";
-const inputs = [
-  [0, 120],
-  [8, 2],
-  [0, 35],
-  [8, 2],
-  [0, 380],
-  [128, 30],
-  [0, 12],
-  [16, 35],
-  [0, 12],
-  [1, 3],
-  [0, 120],
-  [128, 30],
-  [0, 4],
-];
+import { toWorld1Encounter as inputs } from "./routes.ts";
 const run = await batch([
   ...inputs.map(([m, f]) => step(m, f)),
   { op: "save", slot: "world1" },

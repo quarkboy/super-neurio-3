@@ -1,0 +1,48 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+test("named encounters have independent goals and a replayable failure window", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "mario-fixtures-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const run = (script, ...args) =>
+    spawnSync(process.execPath, ["scripts/" + script + ".ts", ...args], {
+      encoding: "utf8",
+      env: { ...process.env, TYPESAFE_API_KEY: "", NES_TRACE_DIR: dir },
+    });
+  for (const name of ["first-goomba", "cross-gap", "map-to-level"]) {
+    const trial = run("fixture", name);
+    assert.equal(trial.status, 0, trial.stderr);
+    const result = JSON.parse(trial.stdout);
+    assert.equal(result.fixture, name);
+    assert.ok(result.elapsedFrames > 0);
+    const replay = run("replay", result.replay);
+    assert.equal(replay.status, 0, replay.stderr);
+  }
+  const failed = run("fixture", "cross-gap", "--delay-frames=36");
+  assert.equal(failed.status, 1);
+  const path = join(
+    dir,
+    readdirSync(dir).find((n) => n.includes(".fault-")),
+  );
+  const report = JSON.parse(readFileSync(path, "utf8"));
+  assert.equal(report.fixture, "cross-gap");
+  assert.ok(
+    report.events.some(
+      (e) => e.type === "discard" && e.reason === "observation expired",
+    ),
+  );
+  assert.ok(report.observations.length > 1 && report.observations.length <= 60);
+  assert.equal(report.observations.at(-1).frame, report.frame);
+  const replay = run("replay", path);
+  assert.equal(replay.status, 0, replay.stderr);
+  assert.equal(
+    JSON.parse(replay.stdout.trim().split("\n").at(-1)).verified_frames,
+    report.frame,
+  );
+  const injected = run("fixture", "first-goomba", "--fault=drop-all");
+  assert.equal(injected.status, 1);
+});

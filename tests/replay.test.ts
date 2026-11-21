@@ -222,6 +222,14 @@ test("SDL and batch share gated inputs, cancellation, deadlines and frame-exact 
   });
   assert.notEqual(truncated.status, 0);
   assert.match(truncated.stderr, /Trace incomplete/);
+  const last = frames.at(-1);
+  const prefix = spawnSync(
+    host,
+    [rom, "--replay", altered, "--through", last.timeline + ":" + last.frame],
+    { encoding: "utf8" },
+  );
+  assert.equal(prefix.status, 0, prefix.stderr);
+  assert.equal(JSON.parse(prefix.stdout).verified_frames, frames.length);
 });
 
 test("paced headless session also replays without SDL", async (t) => {

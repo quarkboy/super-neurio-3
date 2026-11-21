@@ -1,5 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
 import { once } from "node:events";
 import { spawn } from "node:child_process";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -75,16 +78,24 @@ test("real host, console and Neuro protocol work together", async (t) => {
   });
   const port = 20000 + (process.pid % 18000),
     base = "http://127.0.0.1:" + port;
-  const p = spawn(process.execPath, ["service/server.ts"], {
-    env: {
-      ...process.env,
-      PORT: String(port),
-      HEADLESS: "1",
-      TYPESAFE_API_KEY: "",
-      NEURO_SDK_WS_URL: "ws://127.0.0.1:" + ws.address().port,
+  const directory = mkdtempSync(join(tmpdir(), "mario-decisions-"));
+  t.after(() => rmSync(directory, { force: true, recursive: true }));
+  const p = spawn(
+    process.execPath,
+    ["--import", "./tests/mock-jev.mjs", "service/server.ts"],
+    {
+      env: {
+        ...process.env,
+        PORT: String(port),
+        HEADLESS: "1",
+        NES_TRACE_DIR: directory,
+        NES_RECORD: "1",
+        TYPESAFE_API_KEY: "test-only",
+        NEURO_SDK_WS_URL: "ws://127.0.0.1:" + ws.address().port,
+      },
+      stdio: ["ignore", "pipe", "inherit"],
     },
-    stdio: ["ignore", "pipe", "inherit"],
-  });
+  );
   t.after(async () => {
     const done = once(p, "exit");
     p.kill();
@@ -144,6 +155,55 @@ test("real host, console and Neuro protocol work together", async (t) => {
   await ctrl("pad", { mask: 65 });
   await until((s) => s.mask === 65);
   await until((s) => s.mask === 0);
+  await ctrl("manual", { enabled: false });
+  await ctrl("policy", { value: "jev" });
+  const journalPath = join(
+    directory,
+    readdirSync(directory).find((n) => n.endsWith(".decisions.jsonl")),
+  );
+  const entries = () =>
+    readFileSync(journalPath, "utf8")
+      .trimEnd()
+      .split("\n")
+      .map((line) => JSON.parse(line));
+  await ctrl("order", { text: "Delayed choice" });
+  await until(() =>
+    entries().some(
+      (e) => e.type === "request" && e.observation.order === "Delayed choice",
+    ),
+  );
+  await ctrl("order", { text: "Provider fault" });
+  await until((s) => s.event === "Jev returned HTTP 503");
+  await until(() =>
+    entries().some(
+      (e) => e.type === "discard" && e.reason === "order replaced",
+    ),
+  );
+  const log = entries();
+  assert.ok(
+    log.some(
+      (e) =>
+        e.type === "order" && e.source === "Neuro" && e.text === "Run right",
+    ),
+  );
+  const applied = log.find((e) => e.type === "applied");
+  const request = log.find((e) => e.type === "request" && e.id === applied.id);
+  assert.ok(Object.hasOwn(request.options, "run_right"));
+  assert.equal(request.observation.order, "Run right");
+  assert.ok(log.some((e) => e.type === "dispatch" && e.id === applied.id));
+  const fault = JSON.parse(
+    readFileSync(
+      join(
+        directory,
+        readdirSync(directory).find((n) => n.includes(".fault-")),
+      ),
+      "utf8",
+    ),
+  );
+  assert.equal(fault.reason, "decision failed");
+  assert.ok(fault.observations.some((o) => o.image));
+  assert.ok(fault.observations.length <= 60);
+  assert.ok(!JSON.stringify(fault).includes("test-only"));
   await ctrl("stop");
   await until((s) => s.status === "Stopped" && s.order === "");
 });

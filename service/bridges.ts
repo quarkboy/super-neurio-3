@@ -92,7 +92,10 @@ export function neuroBridge(url, accept, current, status) {
   };
 }
 
-export async function jevChoice(state, options, signal) {
+export const moveInstructions =
+  "Which next controller move best follows the quoted order given Mario's current state? Pick complete only with observed evidence the wish has already happened. In terrain rows the player starts at column 2, row 2; # is solid, = a platform, . passable, ? unknown.";
+
+export async function jevChoice(state, options, signal, onResponse?) {
   const res = await fetch("https://api.typesafe.ai/v1/systemone", {
     method: "POST",
     signal,
@@ -106,15 +109,20 @@ export async function jevChoice(state, options, signal) {
       questions: {
         move: {
           type: "choice",
-          instructions:
-            "Which next controller move best follows the quoted order given Mario's current state? Pick complete only with observed evidence the wish has already happened. In terrain rows the player starts at column 2, row 2; # is solid, = a platform, . passable, ? unknown.",
+          instructions: moveInstructions,
           criteria: options,
         },
       },
     }),
   });
   if (!res.ok) throw Error("Jev returned HTTP " + res.status);
-  const answer = (await res.json()).answers?.move?.choice;
+  const body = await res.json();
+  onResponse?.({
+    model: body.model,
+    usage: body.usage,
+    confidence: body.answers?.move?.confidence,
+  });
+  const answer = body.answers?.move?.choice;
   if (!Object.hasOwn(options, answer))
     throw Error("Jev returned an unknown move.");
   return answer;

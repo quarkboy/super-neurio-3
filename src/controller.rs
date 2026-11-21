@@ -51,6 +51,10 @@ impl Controller {
         self.decision = input.decision;
     }
 
+    pub fn pending_decision(&self) -> Option<u64> {
+        self.decision
+    }
+
     pub fn clear(&mut self) {
         self.steps.clear();
         self.decision = None;

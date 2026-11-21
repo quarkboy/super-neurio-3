@@ -112,6 +112,21 @@ impl Host {
         Ok(())
     }
 
+    fn input_rejection(&self, input: &Input) -> Option<&'static str> {
+        if !self.playing {
+            Some("paused")
+        } else if input
+            .timeline
+            .is_some_and(|timeline| timeline != self.timeline)
+        {
+            Some("timeline changed")
+        } else if input.until.is_some_and(|until| self.frame > until) {
+            Some("frame deadline expired")
+        } else {
+            None
+        }
+    }
+
     fn apply(&mut self, change: &Change) -> bool {
         match change {
             Change::Play => self.playing = true,
@@ -121,12 +136,7 @@ impl Host {
                 self.mask = 0;
             }
             Change::Input(input) => {
-                if !self.playing
-                    || input.until.is_some_and(|until| self.frame > until)
-                    || input
-                        .timeline
-                        .is_some_and(|timeline| timeline != self.timeline)
-                {
+                if self.input_rejection(input).is_some() {
                     return false;
                 }
                 self.controller.replace(input);
@@ -163,7 +173,26 @@ impl Host {
     }
 
     fn change(&mut self, change: Change, trace: &mut Option<Recorder>) -> Result<(), String> {
+        let pending = self.controller.pending_decision();
         let accepted = self.apply(&change);
+        if accepted
+            && !matches!(change, Change::Play)
+            && let Some(id) = pending
+        {
+            println!(
+                "{}",
+                json!({"event":"rejected","id":id,"frame":self.frame,"timeline":self.timeline,"reason":"superseded before frame"})
+            );
+        }
+        if !accepted
+            && let Change::Input(input) = &change
+            && let Some(id) = input.decision
+        {
+            println!(
+                "{}",
+                json!({"event":"rejected","id":id,"frame":self.frame,"timeline":self.timeline,"reason":self.input_rejection(input)})
+            );
+        }
         if let Some(trace) = trace {
             trace.control(self.frame, self.timeline, change, accepted)?;
         }
@@ -230,6 +259,7 @@ impl Host {
                 Err(error) => println!("{}", json!({"error":error})),
             },
             Command::Load { slot } => {
+                let pending = self.controller.pending_decision();
                 let loaded = fs::read(format!("run/{slot}.state"))
                     .map_err(|e| e.to_string())
                     .and_then(|bytes| {
@@ -238,6 +268,12 @@ impl Host {
                     });
                 match loaded {
                     Ok(bytes) => {
+                        if let Some(id) = pending {
+                            println!(
+                                "{}",
+                                json!({"event":"rejected","id":id,"frame":self.frame,"timeline":self.timeline-1,"reason":"checkpoint loaded before frame"})
+                            );
+                        }
                         if let Some(trace) = trace {
                             trace.load(self.frame, self.timeline, &bytes)?;
                         }
@@ -287,7 +323,21 @@ fn main() -> Result<(), String> {
         timeline: 0,
     };
     if let Some(path) = replay {
-        return trace::replay(path, Path::new(rom), &mut host);
+        let through = args
+            .iter()
+            .position(|arg| arg == "--through")
+            .map(|i| {
+                let (timeline, frame) = args
+                    .get(i + 1)
+                    .and_then(|s| s.split_once(':'))
+                    .ok_or("--through requires TIMELINE:FRAME")?;
+                Ok::<_, String>((
+                    timeline.parse::<u64>().map_err(|e| e.to_string())?,
+                    frame.parse::<u64>().map_err(|e| e.to_string())?,
+                ))
+            })
+            .transpose()?;
+        return trace::replay(path, Path::new(rom), &mut host, through);
     }
     let sdl = if windowed { Some(sdl2::init()?) } else { None };
     let mut canvas = if let Some(sys) = &sdl {

@@ -106,7 +106,10 @@ impl Recorder {
     }
     fn write(&mut self, entry: &Entry) -> Result<(), String> {
         serde_json::to_writer(&mut self.writer, entry).map_err(|e| e.to_string())?;
-        self.writer.write_all(b"\n").map_err(|e| e.to_string())
+        self.writer
+            .write_all(b"\n")
+            .and_then(|_| self.writer.flush())
+            .map_err(|e| e.to_string())
     }
     pub fn control(
         &mut self,
@@ -146,7 +149,12 @@ impl Recorder {
     }
 }
 
-pub fn replay(path: &Path, rom: &Path, host: &mut Host) -> Result<(), String> {
+pub fn replay(
+    path: &Path,
+    rom: &Path,
+    host: &mut Host,
+    through: Option<(u64, u64)>,
+) -> Result<(), String> {
     let file = File::open(path).map_err(|e| e.to_string())?;
     let mut lines = BufReader::new(file).lines();
     let header = lines
@@ -169,7 +177,11 @@ pub fn replay(path: &Path, rom: &Path, host: &mut Host) -> Result<(), String> {
     host.playing = playing;
     let mut buffer = Vec::new();
     let mut ended = false;
+    let mut reached = through == Some((host.timeline, host.frame));
     for line in lines {
+        if reached {
+            break;
+        }
         let line = line.map_err(|e| e.to_string())?;
         if ended {
             return Err("Unexpected data after trace end".into());
@@ -223,8 +235,15 @@ pub fn replay(path: &Path, rom: &Path, host: &mut Host) -> Result<(), String> {
                 host.frame, host.timeline
             ));
         }
+        reached = through == Some((host.timeline, host.frame));
     }
-    if !ended {
+    if through.is_some() && !reached {
+        return Err(format!(
+            "Requested position was not recorded; last frame {}",
+            host.frame
+        ));
+    }
+    if !ended && !reached {
         return Err(format!("Trace incomplete after frame {}", host.frame));
     }
     println!(

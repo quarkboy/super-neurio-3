@@ -49,6 +49,28 @@ Replay starts from power-on with the same ROM and uses the native frame controll
 
 To record a standalone host, pass `--record PATH` after the ROM path (the directory must exist and the file must be new). SDL, real-time `--headless`, and `--batch` all advance the same controller. In batch mode, send `play`, then `input` and `{"op":"step","frames":30}` to advance the queued move. Existing `step` commands that specify a mask still run that exact input for the requested frames. A successful load increments the timeline and clears pending input. A decision can carry the timeline of the observation it used and an inclusive host-frame deadline (`until`).
 
+## Run the named gameplay fixtures
+
+Each fixture advances the native emulator from a known start. An independent check reads game memory to score the result. A change in lives or reaching the frame limit without meeting the goal fails the trial.
+
+| Fixture | Goal |
+| --- | --- |
+| `first-goomba` | Jump and squash the first Goomba in World 1-1. |
+| `cross-gap` | Cross the four-tile pit in World 1-1 while airborne and land on the far side. |
+| `map-to-level` | Enter the World 1-1 panel and reach the playable level entrance. |
+
+```sh
+npm run fixture -- --list
+npm run fixture -- cross-gap
+npm run fixture -- first-goomba --policy=jev
+npm run fixture -- cross-gap --delay-frames=36
+npm run replay -- run/traces/SESSION.fault-1.json
+```
+
+Fixtures always record. The default rehearsal policy runs offline. The Jev policy uses your local credential and records the provider response time. The fixture pauses emulated time during inference so you can independently set delivery latency in frames. The 36-frame example intentionally exceeds the 30-frame decision deadline and exits with a failure report. Use the printed report path for the replay command. To test missing replies, add `--fault=drop-first` or `--fault=drop-all`.
+
+In live play, enable recording with `NES_RECORD=1`. Set `NES_TRACE_DIR` to choose a directory other than `run/traces/`. The `.decisions.jsonl` journal ties an order to its observation, candidate moves, selected move, timing, and host acknowledgement or rejection. A fault report retains up to 60 recent observations with available preview images and 64 journal events. Replaying the report verifies the native recording through the reported timeline and frame, even while the session is still recording. Keep the report and replay in their recorded location.
+
 ## Development
 
 - `src/main.rs` drives TetaNES, peeks CPU and cartridge memory without side effects, outputs frame snapshots, and accepts timed input, conditional takeoff, save/load, and deterministic batch-step commands. `src/controller.rs` handles holds and takeoff gates. `src/trace.rs` records and verifies controller runs. Its line-delimited JSON interface uses stdin/stdout.
@@ -57,6 +79,6 @@ To record a standalone host, pass `--record PATH` after the ROM path (the direct
 - `scripts/batch.ts` replays frame-counted button sequences on the real core. `npm run practice` regenerates the World 1-1 checkpoint. `npm test` exercises three distinct gameplay outcomes, order replacement against a local Neuro WebSocket server, and Jev request/response handling against a test double. The replay test compares SDL and batch frame by frame, replays the same trace ten times, and checks that a damaged trace fails.
 - `web/` holds the operator and OBS views. Both consume the same frame-numbered session state.
 
-The first encounter in World 1-1 is the verified gameplay target. Other areas can run in the emulator. The adapter currently reports a subset of actor names, models horizontal metatile solidity, and has limited title/map actions. Vertical terrain, specialized minigames, and later-world tactics need additional game-specific decoding and playtesting.
+Verified gameplay targets cover entering World 1-1, stomping its first Goomba, and crossing a four-tile pit from a prepared approach. Other areas can run in the emulator. The adapter currently reports a subset of actor names, models horizontal metatile solidity, and has limited title/map actions. Vertical terrain, specialized minigames, and later-world tactics need additional game-specific decoding and playtesting.
 
 References include [TetaNES](https://github.com/lukexor/tetanes), the [US PRG1 disassembly](https://github.com/captainsouthbird/smb3), the [Neuro protocol](https://github.com/VedalAI/neuro-sdk/blob/main/API/SPECIFICATION.md), and [Jev Choice](https://docs.typesafe.ai/primitives/choice).

@@ -44,6 +44,8 @@ Each milestone should land as a playable increment. The proposed gates below are
 
 **Gate:** Replay the same trace ten times with identical gameplay-state hashes at fixed frames. Compare live and batch traces for a gated jump, an interrupted move, a load with an outstanding reply, and a pause/resume. The first divergent frame must be visible in the report.
 
+The Milestone 1 gate passes on the local US PRG1 ROM. The regression suite compares SDL and batch play frame by frame, verifies ten independent replays of one recording, and checks the three scored fixtures. See [fixture and failure replay commands](../README.md#run-the-named-gameplay-fixtures).
+
 ### 2. Build an observation the controller can trust
 
 - Replace the broad title/map/level heuristic with verified scene transitions. Distinguish player control, map movement, item menu, level entry, ordinary room changes, pipe travel, damage animation, death, game over, continue, boss reward and ending. Emit stable world, stage, room and entrance identities. Record uncertainty when the decoder cannot distinguish two cases.

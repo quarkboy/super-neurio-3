@@ -1,11 +1,12 @@
 import http from "node:http";
 import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
-import { readFileSync, existsSync, mkdirSync } from "node:fs";
-import { randomUUID } from "node:crypto";
-import { observe, describe, moves, outcome, rehearsal } from "./smb3.ts";
+import { readFileSync, existsSync } from "node:fs";
+import { decisionOptions, selectMove, validateMove } from "./policy.ts";
+import { DecisionTrace } from "./decision-trace.ts";
+import { observe, describe, outcome } from "./smb3.ts";
 import { findRom } from "./rom.ts";
-import { neuroBridge, jevChoice } from "./bridges.ts";
+import { neuroBridge } from "./bridges.ts";
 
 const port = Number(process.env.PORT || 8787),
   clients = new Set<http.ServerResponse>();
@@ -30,6 +31,8 @@ const ui = {
   imageRevision: 0,
   world1: existsSync("run/world1.state"),
 };
+let trace: DecisionTrace | undefined,
+  orderId = 0;
 let decisionId = 0,
   applied = null;
 let child,
@@ -59,10 +62,11 @@ function command(op, data = {}) {
   if (child?.stdin.writable)
     child.stdin.write(JSON.stringify({ op, ...data }) + "\n");
 }
-function clearInputs() {
+function clearInputs(reason) {
+  trace?.event("invalidate", ui, { orderId, reason });
   epoch++;
   applied = null;
-  pending?.abort();
+  pending?.abort(reason);
   pending = null;
   next = 0;
   lockFrame = 0;
@@ -71,7 +75,8 @@ function clearInputs() {
   command("input", { steps: [] });
 }
 function endOrder(message) {
-  clearInputs();
+  trace?.event("orderEnded", ui, { orderId, message });
+  clearInputs("order ended");
   ui.order = "";
   origin = null;
   ui.event = message;
@@ -83,15 +88,19 @@ function order(value, source) {
     throw Error("Start Mario and enable automatic control first.");
   if (typeof value !== "string" || !value.trim() || value.length > 800)
     throw Error("Use an instruction of 1–800 characters.");
-  clearInputs();
+  clearInputs("order replaced");
+  orderId++;
   ui.order = value.trim();
+  trace?.event("order", ui, { orderId, source, text: ui.order });
   ui.source = source;
   origin = ui.state;
   ui.event = "Order received.";
   publish();
 }
 function stop() {
-  clearInputs();
+  clearInputs("session stopped");
+  trace?.event("stop", ui, { orderId });
+  trace = undefined;
   const old = child;
   child = null;
   old?.stdin.end(JSON.stringify({ op: "quit" }) + "\n");
@@ -118,10 +127,14 @@ function start() {
   const args = [rom];
   if (process.env.HEADLESS === "1") args.push("--headless");
   if (process.env.NES_RECORD === "1") {
-    mkdirSync("run/traces", { recursive: true });
-    const path = "run/traces/" + randomUUID() + ".jsonl";
-    args.push("--record", path);
-    console.log("Recording controller trace to " + path);
+    trace = new DecisionTrace({
+      policy: ui.policy,
+      cadence: ui.cadence,
+      model: process.env.JEV_MODEL || "jev-1.14.0",
+      headless: process.env.HEADLESS === "1",
+    });
+    args.push("--record", trace.replay);
+    console.log("Recording controller trace to " + trace.replay);
   }
   const p = spawn("target/debug/nes-host", args, {
     stdio: ["pipe", "pipe", "pipe"],
@@ -136,6 +149,7 @@ function start() {
   p.stdin.on("error", () => {});
   function closed(detail) {
     if (child === p) {
+      trace?.fault("host closed", ui, { detail });
       stop();
       ui.event = detail;
       publish();
@@ -150,11 +164,18 @@ function start() {
     const pkt = JSON.parse(line);
     if (pkt.error) {
       loading = false;
+      trace?.fault("host error", ui, { error: pkt.error });
       ui.event = pkt.error;
       publish();
       return;
     }
+    if (pkt.event === "rejected") {
+      trace?.event("discard", pkt, { id: pkt.id, reason: pkt.reason });
+      if (applied?.id === pkt.id) applied = null;
+      return;
+    }
     if (pkt.event === "applied") {
+      trace?.event("applied", pkt, { id: pkt.id });
       if (applied?.id === pkt.id) {
         ui.latency = Math.round(performance.now() - applied.at);
         applied = null;
@@ -187,13 +208,17 @@ function start() {
       scene: describe(state),
     });
     latestAt = performance.now();
+    trace?.observe(pkt, state);
+    if (!prev || prev.mode !== state.mode || result)
+      trace?.event("scene", ui, { mode: state.mode, result });
+    if (result === "Mario lost a life.") trace?.fault(result, ui, { orderId });
     loading = false;
     if (initial) {
       ui.status = "Playing";
       bridge.start();
     }
     if (prev && prev.mode !== state.mode) {
-      clearInputs();
+      clearInputs("scene changed");
       if (ui.order && prev.mode === "level")
         endOrder("The level scene ended. " + ui.scene);
     }
@@ -265,58 +290,83 @@ async function decide() {
     frame = ui.frame,
     timeline = ui.timeline,
     at = latestAt,
-    state = ui.state,
-    actions = moves(state);
-  const descriptions = Object.fromEntries(
-    Object.entries(actions).map(([k, v]) => [k, v[0]]),
-  );
+    state = ui.state;
+  const policy = ui.policy;
+  const options = decisionOptions(policy, state);
+  const observation = {
+    order: ui.order,
+    when_ordered: origin,
+    current: state,
+    last_event: ui.event,
+    previous_move: ui.move,
+    buttons: ui.mask,
+    frame,
+  };
+  const id = ++decisionId,
+    journal = trace,
+    issuedOrder = orderId,
+    position = { frame, timeline };
   const abort = new AbortController();
   pending = abort;
   next = performance.now() + ui.cadence;
+  const issued = performance.now();
+  journal?.event("request", position, {
+    id,
+    orderId: issuedOrder,
+    policy,
+    observation,
+    options,
+  });
+  function discard(reason) {
+    journal?.event("discard", position, {
+      id,
+      reason,
+      elapsedMs: Math.round(performance.now() - issued),
+    });
+  }
   try {
-    let choice;
-    if (ui.policy === "jev") {
-      choice = await jevChoice(
-        {
-          order: ui.order,
-          when_ordered: origin,
-          current: state,
-          last_event: ui.event,
-          previous_move: ui.move,
-          buttons: ui.mask,
-          frame,
-        },
-        { ...descriptions, complete: "Observable goal has been achieved" },
-        AbortSignal.any([abort.signal, AbortSignal.timeout(1500)]),
-      );
-    } else choice = rehearsal(ui.order, state, actions);
-    if (rev !== epoch || ui.frame - frame > 30 || state.mode !== ui.state?.mode)
-      return;
+    const choice = await selectMove(
+      policy,
+      observation,
+      options,
+      AbortSignal.any([abort.signal, AbortSignal.timeout(1500)]),
+      (metadata) => journal?.event("provider", position, { id, ...metadata }),
+    );
+    journal?.event("reply", position, {
+      id,
+      choice,
+      elapsedMs: Math.round(performance.now() - issued),
+    });
+    if (rev !== epoch) return discard(abort.signal.reason ?? "superseded");
+    const valid = validateMove(observation, timeline, ui, choice);
+    if (valid.reason) return discard(valid.reason);
     if (choice === "complete") {
       endOrder("Order completed. " + ui.scene);
       return;
     }
-    if (!Object.hasOwn(moves(ui.state), choice)) return;
-    if (
-      choice === "stomp_right" &&
-      !ui.state.nearby.some(
-        (a) => a.name === "Goomba" && a.state === 2 && a.dx >= 50,
-      )
-    )
-      return;
-    const steps = moves(ui.state)[choice][1];
-    applied = { id: ++decisionId, at };
-    command("input", {
+    const steps = valid.steps;
+    applied = { id, at };
+    journal?.event("dispatch", ui, {
+      id,
+      orderId: issuedOrder,
+      choice,
       steps,
       until: frame + 30,
-      decision: decisionId,
-      timeline,
     });
+    command("input", { steps, until: frame + 30, decision: id, timeline });
     ui.move = choice;
     if (choice.startsWith("jump") || choice === "stomp_right")
       lockFrame = ui.frame + steps.reduce((n, h) => n + h.frames, 0);
   } catch (e) {
-    if (rev === epoch) {
+    if (rev !== epoch) {
+      discard(abort.signal.reason ?? "superseded");
+    } else {
+      journal?.fault("decision failed", ui, {
+        id,
+        orderId: issuedOrder,
+        error: e.message,
+        elapsedMs: Math.round(performance.now() - issued),
+      });
       ui.event = e.message;
       next = performance.now() + 1500;
     }
@@ -325,6 +375,8 @@ async function decide() {
   }
 }
 function control(b) {
+  if (["load", "pause", "resume", "manual"].includes(b.op))
+    trace?.event("control", ui, { op: b.op, slot: b.slot, enabled: b.enabled });
   switch (b.op) {
     case "start":
       start();
@@ -336,7 +388,7 @@ function control(b) {
     case "resume":
       if (!child || !["Paused", "Playing"].includes(ui.status))
         throw Error("Start the emulator first.");
-      clearInputs();
+      clearInputs(b.op);
       ui.status = b.op === "pause" ? "Paused" : "Playing";
       command(b.op === "pause" ? "pause" : "play");
       break;
@@ -345,7 +397,7 @@ function control(b) {
       break;
     case "manual":
       if (!child) throw Error("Start the emulator first.");
-      clearInputs();
+      clearInputs(b.op);
       ui.manual = !!b.enabled;
       ui.order = "";
       break;
@@ -363,13 +415,15 @@ function control(b) {
     case "policy":
       if (b.value !== "rehearsal" && !(b.value === "jev" && live))
         throw Error("Configure TYPESAFE_API_KEY to enable Jev.");
-      clearInputs();
+      clearInputs(b.op);
       ui.policy = b.value;
+      trace?.event("settings", ui, { policy: ui.policy });
       break;
     case "cadence":
       if (!Number.isInteger(b.value) || b.value < 100 || b.value > 2000)
         throw Error("Use 100–2000 ms.");
       ui.cadence = b.value;
+      trace?.event("settings", ui, { cadence: ui.cadence });
       break;
     case "save":
     case "load":
@@ -382,7 +436,7 @@ function control(b) {
       if (b.op === "load") {
         if (!existsSync("run/" + b.slot + ".state"))
           throw Error("Save slot is empty.");
-        clearInputs();
+        clearInputs(b.op);
         ui.order = "";
         loading = true;
         ui.state = null;

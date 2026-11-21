@@ -4,7 +4,7 @@ import { findRom } from "../service/rom.ts";
 import { observe } from "../service/smb3.ts";
 
 // Same core and input mask as live play, with the wall clock removed.
-export async function batch(commands) {
+export async function batch(commands, onSnapshot?) {
   const p = spawn("target/debug/nes-host", [findRom(), "--batch"], {
     stdio: ["pipe", "pipe", "inherit"],
   });
@@ -18,7 +18,11 @@ export async function batch(commands) {
   for await (const line of lines) {
     const pkt = JSON.parse(line);
     if (pkt.error) throw Error(pkt.error);
-    if (pkt.ram) states.push({ frame: pkt.frame, ...observe(pkt) });
+    if (pkt.ram) {
+      const state = { frame: pkt.frame, ...observe(pkt) };
+      states.push(state);
+      onSnapshot?.(pkt, state);
+    }
   }
   if ((await finished) !== 0) throw Error("Batch host failed.");
   return states;

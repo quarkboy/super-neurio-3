@@ -131,6 +131,12 @@ test("real host, console and Neuro protocol work together", async (t) => {
     (await (await fetch(base + "/frame.jpg")).arrayBuffer()).byteLength > 2000,
     true,
   );
+  const annotated = await fetch(base + "/frame.svg");
+  assert.equal(annotated.headers.get("content-type"), "image/svg+xml");
+  assert.match(
+    await annotated.text(),
+    /<image [^>]*href="data:image\/jpeg;base64,/,
+  );
   await ctrl("resume");
   const action = (id, instruction) =>
     peer.send(

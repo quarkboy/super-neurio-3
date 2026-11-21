@@ -4,7 +4,8 @@ import { createInterface } from "node:readline";
 import { readFileSync, existsSync } from "node:fs";
 import { decisionOptions, selectMove, validateMove } from "./policy.ts";
 import { DecisionTrace } from "./decision-trace.ts";
-import { observe, describe, outcome } from "./smb3.ts";
+import { observe, describe, outcome, gapOnFrame } from "./smb3.ts";
+import { annotatedFrame } from "./frame-overlay.ts";
 import { findRom } from "./rom.ts";
 import { neuroBridge } from "./bridges.ts";
 
@@ -41,6 +42,7 @@ let child,
   next = 0,
   origin,
   jpeg,
+  frameEdges,
   latestAt = 0,
   lockFrame = 0,
   loading = false,
@@ -192,13 +194,14 @@ function start() {
       return;
     }
     if (loading) return;
-    if (pkt.image) {
-      jpeg = Buffer.from(pkt.image, "base64");
-      ui.imageRevision++;
-    }
     const prev = loading ? null : ui.state,
       state = observe(pkt),
       result = outcome(prev, state);
+    if (pkt.image) {
+      jpeg = Buffer.from(pkt.image, "base64");
+      frameEdges = gapOnFrame(pkt, state);
+      ui.imageRevision++;
+    }
     const initial = ui.status === "Starting";
     Object.assign(ui, {
       frame: pkt.frame,
@@ -500,6 +503,15 @@ const server = http.createServer(async (req, res) => {
       res
         .writeHead(200, { "content-type": "application/json" })
         .end(JSON.stringify(ui));
+      return;
+    }
+    if (path === "/frame.svg" && jpeg) {
+      res
+        .writeHead(200, {
+          "content-type": "image/svg+xml",
+          "cache-control": "no-store",
+        })
+        .end(annotatedFrame(jpeg.toString("base64"), frameEdges));
       return;
     }
     if (path === "/frame.jpg" && jpeg) {

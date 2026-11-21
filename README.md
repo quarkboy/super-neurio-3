@@ -73,6 +73,10 @@ In live play, enable recording with `NES_RECORD=1`. Set `NES_TRACE_DIR` to choos
 
 ## Development
 
+In the control room, **Show gap edges** marks the left bank in yellow and the right bank in cyan on the matching game frame. In horizontal plains rooms the observation reports the width of a nearby opening through the base floor, each edge's signed distance from Mario's center, and the two bank heights. Other tilesets and vertical rooms still use the existing observation.
+
+Run `node --env-file-if-exists=.env --test tests/gap-observation.test.ts` to replay the recorded World 1-1 jump one frame at a time. The test checks the model's gap data, Neuro's description, and both projected lip positions across 70 consecutive frames. It measures the edges in the emulator JPEG independently of RAM. The first mismatch reports its timeline and frame.
+
 - `src/main.rs` drives TetaNES, peeks CPU and cartridge memory without side effects, outputs frame snapshots, and accepts timed input, conditional takeoff, save/load, and deterministic batch-step commands. `src/controller.rs` handles holds and takeoff gates. `src/trace.rs` records and verifies controller runs. Its line-delimited JSON interface uses stdin/stdout.
 - `service/smb3.ts` maps RAM to the scene, Mario, nearby actors, and horizontal-level terrain. It defines the moves that Jev can choose and the limited rehearsal rules. A new game can reuse the native host and supply its own decoder and moves.
 - `service/server.ts` owns the session, order lifecycle, loopback HTTP console, and event stream. `service/bridges.ts` implements the Neuro WebSocket and Jev Choice interfaces.

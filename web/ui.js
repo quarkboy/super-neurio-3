@@ -7,6 +7,10 @@ const labels = ["A", "B", "Select", "Start", "↑", "↓", "←", "→"],
     return tag;
   });
 const consoleView = !!el("dispatch");
+function previewFrame(revision) {
+  const path = el("gap-edges").checked ? "/frame.svg" : "/frame.jpg";
+  el("preview").src = path + "?revision=" + revision;
+}
 let current = {},
   lastImage = -1;
 function text(id, value) {
@@ -75,7 +79,7 @@ events.onmessage = (e) => {
   el("preview").hidden = !active;
   el("standby").hidden = active;
   if (active && lastImage !== current.imageRevision) {
-    el("preview").src = "/frame.jpg?revision=" + current.imageRevision;
+    previewFrame(current.imageRevision);
     lastImage = current.imageRevision;
   }
   if (!active) lastImage = -1;
@@ -95,6 +99,9 @@ async function send(data) {
   }
 }
 if (consoleView) {
+  el("gap-edges").onchange = () => {
+    if (current.state) previewFrame(current.imageRevision);
+  };
   document
     .querySelectorAll("[data-op]")
     .forEach(

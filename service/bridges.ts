@@ -93,7 +93,7 @@ export function neuroBridge(url, accept, current, status) {
 }
 
 export const moveInstructions =
-  "Which next controller move best follows the quoted order given Mario's current state? Pick complete only with observed evidence the wish has already happened. In terrain rows the player starts at column 2, row 2; # is solid, = a platform, . passable, ? unknown.";
+  "Which next controller move best follows the quoted order given Mario's current state? Pick complete only with observed evidence the wish has already happened. In terrain rows the player starts at column 2, row 2; # is solid, = a platform, . passable, ? unknown. For floorGap, leftDx and rightDx are signed pixels from Mario's center to the two banks (positive is right). leftY and rightY increase downward.";
 
 export async function jevChoice(state, options, signal, onResponse?) {
   const res = await fetch("https://api.typesafe.ai/v1/systemone", {

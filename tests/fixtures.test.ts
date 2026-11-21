@@ -19,6 +19,24 @@ test("named encounters have independent goals and a replayable failure window", 
     const result = JSON.parse(trial.stdout);
     assert.equal(result.fixture, name);
     assert.ok(result.elapsedFrames > 0);
+    if (name === "cross-gap") {
+      const journal = readFileSync(
+        result.replay.replace(/\.jsonl$/, ".decisions.jsonl"),
+        "utf8",
+      );
+      const request = journal
+        .trimEnd()
+        .split("\n")
+        .map((line) => JSON.parse(line))
+        .find((e) => e.type === "request");
+      assert.deepEqual(request.observation.current.floorGap, {
+        widthTiles: 4,
+        leftDx: 49,
+        rightDx: 113,
+        leftY: 400,
+        rightY: 416,
+      });
+    }
     const replay = run("replay", result.replay);
     assert.equal(replay.status, 0, replay.stderr);
   }

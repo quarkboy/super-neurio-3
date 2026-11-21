@@ -140,6 +140,12 @@ input {
 .settings > * {
   flex: 1;
 }
+input[type="checkbox"] {
+  display: inline-block;
+  width: auto;
+  margin: 0 4px 0 0;
+  vertical-align: middle;
+}
 dl {
   display: grid;
   grid-template-columns: auto 1fr;

@@ -21,6 +21,56 @@ const actors = {
 };
 const signed = (n) => (n < 128 ? n : n - 256);
 
+// In horizontal rooms each 256px screen is a 16 by 27 metatile page.
+function tileAt(cart, col, row) {
+  if (col < 0 || col >= 240 || row < 0 || row >= 27) return undefined;
+  return cart[Math.floor(col / 16) * 432 + row * 16 + (col % 16)];
+}
+
+// Only report openings through the base floor of horizontal plains rooms.
+// Requiring sky ($80) between both banks avoids calling water or a lower shelf a pit.
+function nearbyFloorGap(cart, center) {
+  const isSolid = (tile) =>
+    tile !== undefined && tile >= cart[0x1e98 + (tile >> 6)];
+  function bankY(col) {
+    let row = 26;
+    if (!isSolid(tileAt(cart, col, row))) return null;
+    while (row > 0 && isSolid(tileAt(cart, col, row - 1))) row--;
+    return row * 16;
+  }
+  const col = Math.floor(center / 16);
+  let nearest = null,
+    best = Infinity;
+  for (let left = Math.max(1, col - 12); left <= col + 10; left++) {
+    if (tileAt(cart, left, 26) !== 0x80) continue;
+    const leftY = bankY(left - 1);
+    if (leftY === null) continue;
+    let right = left + 1;
+    while (tileAt(cart, right, 26) === 0x80) right++;
+    const rightY = bankY(right);
+    if (rightY === null || right > col + 12) continue;
+    let open = true;
+    for (let x = left; x < right && open; x++) {
+      for (let y = Math.min(leftY, rightY) / 16; y < 26; y++) {
+        if (tileAt(cart, x, y) !== 0x80) {
+          open = false;
+          break;
+        }
+      }
+    }
+    if (!open) continue;
+    const leftDx = left * 16 - center,
+      rightDx = right * 16 - center;
+    const distance = Math.max(leftDx, -rightDx, 0);
+    if (distance < best) {
+      best = distance;
+      nearest = { widthTiles: right - left, leftDx, rightDx, leftY, rightY };
+    }
+    left = right - 1;
+  }
+  return nearest;
+}
+
 export function observe(packet) {
   const r = Buffer.from(packet.ram, "base64"),
     cart = Buffer.from(packet.cart, "base64");
@@ -69,13 +119,12 @@ export function observe(packet) {
       for (let col = -2; col <= 7; col++) {
         const tx = Math.floor((x + 8) / 16) + col,
           ty = Math.floor(y / 16) + row;
-        const offset = Math.floor(tx / 16) * 432 + ty * 16 + (tx % 16);
-        if (tx < 0 || ty < 0 || ty >= 27 || offset >= 6480) {
+        const tile = tileAt(cart, tx, ty);
+        if (tile === undefined) {
           line += "?";
           continue;
         }
-        const tile = cart[offset],
-          q = tile >> 6;
+        const q = tile >> 6;
         line +=
           tile >= cart[0x1e98 + q] ? "#" : tile >= cart[0x1e94 + q] ? "=" : ".";
       }
@@ -93,6 +142,9 @@ export function observe(packet) {
     halted: !!r[0xce],
     nearby,
     terrain,
+    ...(r[0x70a] === 1 && !r[0x3ef]
+      ? { floorGap: nearbyFloorGap(cart, x + 8) }
+      : {}),
   };
 }
 
@@ -109,10 +161,46 @@ export function describe(s) {
     (a
       ? ` with a ${a.name} ${Math.abs(a.dx)} pixels to the ${a.dx < 0 ? "left" : "right"}`
       : " with no nearby active actors") +
-    "."
+    "." +
+    describeGap(s.floorGap)
   );
 }
 
+function describeGap(gap) {
+  if (!gap) return "";
+  const offset = (dx) =>
+    dx === 0
+      ? "at Mario's center"
+      : Math.abs(dx) +
+        " px " +
+        (dx > 0 ? "right" : "left") +
+        " of Mario's center";
+  const drop = gap.rightY - gap.leftY;
+  const height =
+    drop === 0
+      ? "level with the left bank"
+      : Math.abs(drop) +
+        " px " +
+        (drop > 0 ? "lower" : "higher") +
+        " than the left bank";
+  return ` Floor gap ${gap.widthTiles} tiles wide. Its left edge is ${offset(gap.leftDx)}. Its right edge is ${offset(gap.rightDx)}, ${height}.`;
+}
+
+// The JPEG shows the scroll latched for the rendered frame. PRG1 RAM already
+// holds the next horizontal scroll and its signed change ($0780).
+export function gapOnFrame(packet, state) {
+  if (!state.floorGap) return null;
+  const r = Buffer.from(packet.ram, "base64");
+  const cameraX = r[0xfd] + 256 * r[0x12] - signed(r[0x780]);
+  const centerX = state.x + 8 - cameraX;
+  const gap = state.floorGap;
+  return {
+    left: centerX + gap.leftDx,
+    right: centerX + gap.rightDx,
+    leftY: gap.leftY - r[0xfc],
+    rightY: gap.rightY - r[0xfc],
+  };
+}
 const hold = (mask, frames) => ({ mask, frames });
 export function moves(s) {
   const list = { wait: ["Release the controller briefly", [hold(0, 15)]] };

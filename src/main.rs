@@ -310,6 +310,7 @@ fn main() -> Result<(), String> {
         return Err("Choose either --record or --replay".into());
     }
     let batch = args.iter().any(|a| a == "--batch");
+    let every_frame = args.iter().any(|a| a == "--snapshot-every-frame");
     let windowed = !batch && !args.iter().any(|a| a == "--headless");
     let mut deck = ControlDeck::with_config(Config::default().with_ram_state(RamState::AllZeros));
     deck.load_rom_path(rom).map_err(|e| e.to_string())?;
@@ -426,7 +427,7 @@ fn main() -> Result<(), String> {
             {
                 q.queue_audio(host.deck.audio_samples())?;
             }
-            if host.frame.is_multiple_of(3) {
+            if every_frame || host.frame.is_multiple_of(3) {
                 host.snapshot(host.frame.is_multiple_of(6))?;
             }
         }

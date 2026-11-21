@@ -71,6 +71,19 @@ Fixtures always record. The default rehearsal policy runs offline. The Jev polic
 
 In live play, enable recording with `NES_RECORD=1`. Set `NES_TRACE_DIR` to choose a directory other than `run/traces/`. The `.decisions.jsonl` journal ties an order to its observation, candidate moves, selected move, timing, and host acknowledgement or rejection. A fault report retains up to 60 recent observations with available preview images and 64 journal events. Replaying the report verifies the native recording through the reported timeline and frame, even while the session is still recording. Keep the report and replay in their recorded location.
 
+## Measure decision latency at the World 1-1 pit
+
+```sh
+cargo build --locked
+npm run gap-timing -- fixed 0 6 12 15 18 19 20
+npm run gap-timing -- jev --trials=5
+npm run gap-timing -- fixed 25 --lead=12
+```
+
+Both modes replay the same approach and keep Run + Right held while awaiting one move. The fixed sweep delivers the recorded `jump_at_edge` choice after an exact number of emulated frames. The Jev trial runs the native headless clock continuously during the real HTTP request. Trials use a fixed order and the same move validation and native input controller as the console. Each output row gives frame numbers relative to loading the World 1-1 checkpoint. `reply` is the latest observed frame when the choice arrived. `applied` is the native acknowledgement. `firstA`, `takeoff` and `landing` distinguish the jump-button press, upward movement and independently scored landing. Each row includes its replay path. A scored miss is a result row so a sweep continues through the failure boundary.
+
+From the standard observation at frame 396, deliveries delayed 0 through 19 frames cleared the gap. At 19 the host applied the move on frame 416 and Mario landed on 469. At 20 the move was unavailable and Mario walked off on 417. Five paced Jev trials on this approach all chose the edge jump, took off on 410 and landed on 463. Provider times ranged from 128 to 228 ms. An offline stress test moving the observation 12 frames earlier cleared the same gap with a 25-frame delay.
+
 ## Development
 
 In the control room, **Show gap edges** marks the left bank in yellow and the right bank in cyan on the matching game frame. In horizontal plains rooms the observation reports the width of a nearby opening through the base floor, each edge's signed distance from Mario's center, and the two bank heights. Other tilesets and vertical rooms still use the existing observation.

@@ -2,6 +2,8 @@
 
 A local NES integration for Neuro-sama. Neuro gives a free-form order, Jev picks a short controller move using decoded game state, and the native host applies its buttons on emulated frames. A limited local rehearsal controller exercises the same pipeline without credentials.
 
+See the [full-game implementation plan](docs/full-game-plan.md) for the campaign roadmap, controller milestones, and performance test suite.
+
 ## Play the first encounter
 
 In Fedora WSL, run `npm start` from the project root. Open [the control room](http://localhost:8787), press **Start**, then **Pause** and **Load World 1-1**. The practice point has Small Mario moving toward the first Goomba. While paused, send **Stomp it**, **Jump over the Goomba**, or **Turn around and run away**, then press **Resume**. Pause and reload the same state between attempts. A replacement order interrupts the previous controller move.

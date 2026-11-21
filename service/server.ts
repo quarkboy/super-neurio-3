@@ -4,7 +4,7 @@ import { createInterface } from "node:readline";
 import { readFileSync, existsSync } from "node:fs";
 import { decisionOptions, selectMove, validateMove } from "./policy.ts";
 import { DecisionTrace } from "./decision-trace.ts";
-import { observe, describe, outcome, gapOnFrame } from "./smb3.ts";
+import { observe, describe, outcome, gapOnFrame, canDecide } from "./smb3.ts";
 import { annotatedFrame } from "./frame-overlay.ts";
 import { findRom } from "./rom.ts";
 import { neuroBridge } from "./bridges.ts";
@@ -212,17 +212,29 @@ function start() {
     });
     latestAt = performance.now();
     trace?.observe(pkt, state);
-    if (!prev || prev.mode !== state.mode || result)
-      trace?.event("scene", ui, { mode: state.mode, result });
+    if (!prev || prev.phase !== state.phase || result)
+      trace?.event("scene", ui, {
+        mode: state.mode,
+        phase: state.phase,
+        result,
+      });
     if (result === "Mario lost a life.") trace?.fault(result, ui, { orderId });
     loading = false;
     if (initial) {
       ui.status = "Playing";
       bridge.start();
     }
-    if (prev && prev.mode !== state.mode) {
-      clearInputs("scene changed");
-      if (ui.order && prev.mode === "level")
+    if (prev && prev.phase !== state.phase) {
+      if (!ui.manual) clearInputs("scene changed");
+      // Preserve the order through a death and return. Neuro receives both the
+      // death animation and the actual life debit and can replace it at either.
+      if (
+        ui.order &&
+        prev.mode === "level" &&
+        state.mode !== "level" &&
+        prev.phase !== "dying" &&
+        result !== "Mario lost a life."
+      )
         endOrder("The level scene ended. " + ui.scene);
     }
     const target = origin?.nearby?.find(
@@ -252,11 +264,10 @@ function start() {
       ui.event = result;
       const done =
         ui.order &&
-        (result === "Mario lost a life." ||
-          (result.includes("stomped") &&
-            /^(stomp|squash) (it|the goomba|that goomba)[.!]?$/i.test(
-              ui.order,
-            )) ||
+        ((result.includes("stomped") &&
+          /^(stomp|squash) (it|the goomba|that goomba)[.!]?$/i.test(
+            ui.order,
+          )) ||
           (result.includes("collected a coin") &&
             /^(get|collect|grab) (a|one|that) coin[.!]?$/i.test(ui.order)) ||
           (prev?.form === "Small" &&
@@ -286,7 +297,7 @@ async function decide() {
     performance.now() < next ||
     ui.frame < lockFrame ||
     !ui.state ||
-    ui.state.mode === "transition"
+    !canDecide(ui.state)
   )
     return;
   const rev = epoch,

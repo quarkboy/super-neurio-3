@@ -55,6 +55,8 @@ The Milestone 1 gate passes on the local US PRG1 ROM. The regression suite compa
 
 **Gate:** Every golden fixture matches the independently labeled scene, target and outcome. Include a scrolling camera, vertical room, reused enemy slot, death during a transition, and two doors with different destinations. An unknown tile or actor must be visible in diagnostics.
 
+World 1 regression coverage now includes a scrolling gap, the title-to-map transition, inventory opening and closing, the 1-1 entrance, and a death followed by controllable map movement. The death fixture requires one life debit and an observed move to another node. Vertical rooms, enemy slot reuse and distinct door destinations remain open Milestone 2 cases.
+
 ### 3. Clear World 1-1 with general movement
 
 - Begin with walking, running, braking, short/full jumps, air steering, stomping and landing. Derive feasible takeoff and landing intervals over speed, form, available runway and moving obstacles. Add short closed-loop moves such as “land on this surface” and “pass this enemy on the left.” Replace Goomba-distance constants as the general controller demonstrates better results.

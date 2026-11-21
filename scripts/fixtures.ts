@@ -24,6 +24,10 @@ const gapApproach = [
 export function evidence(packet) {
   const ram = Buffer.from(packet.ram, "base64");
   return {
+    renderer: ram[0x100],
+    mapOperation: ram[0x729],
+    mapTravel: ram[0x7b],
+    dying: ram[0xf1],
     tileset: ram[0x70a],
     world: ram[0x727] + 1,
     lives: ram[0x736],
@@ -37,7 +41,48 @@ export function evidence(packet) {
     halt: !!ram[0xce],
   };
 }
+// Prove Mario accepted map input by reaching the junction to the right of
+// Start after travelling there. A visible map or an unchanging X is insufficient.
+function reachedFirstJunction(s, history) {
+  return (
+    s.world === 1 &&
+    s.tileset === 0 &&
+    s.mapOperation === 13 &&
+    s.mapX === 64 &&
+    s.mapY === 64 &&
+    s.mapTravel === 0 &&
+    history.some(
+      (f) =>
+        f.tileset === 0 &&
+        f.mapY === 64 &&
+        f.mapX > 32 &&
+        f.mapX < 64 &&
+        f.mapTravel > 0,
+    )
+  );
+}
 export const fixtures = {
+  "title-to-map": {
+    slot: null,
+    prefix: [[0, 120]],
+    order: "Start a one-player game and move right to the first map junction.",
+    limit: 480,
+    start: (s) => s.renderer === 0x20 && s.lives === 4,
+    success: reachedFirstJunction,
+    goal: "From power-on, start a one-player game and move Mario from Start to the first World 1 junction.",
+  },
+  "death-to-map": {
+    slot: "world1",
+    prefix: [...gapApproach, [130, 45]],
+    order: "When back on the map, move right to the first junction.",
+    limit: 400,
+    allowedLivesLost: 1,
+    start: (s) =>
+      s.tileset === 1 && s.dying === 2 && s.y === 432 && s.lives === 4,
+    success: (s, history) =>
+      s.lives === history[0].lives - 1 && reachedFirstJunction(s, history),
+    goal: "Observe the pit death, lose exactly one life, then move from Start to the first World 1 junction.",
+  },
   "first-goomba": {
     slot: "world1",
     prefix: [],

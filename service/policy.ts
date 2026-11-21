@@ -1,4 +1,4 @@
-import { moves, rehearsal } from "./smb3.ts";
+import { canDecide, moves, rehearsal } from "./smb3.ts";
 import { jevChoice } from "./bridges.ts";
 
 // Live play and frame-stepped trials offer and revalidate exactly the same choices.
@@ -27,6 +27,11 @@ export function validateMove(observation, timeline, now, choice) {
     return { reason: "observation expired" };
   if (observation.current.mode !== now.state?.mode || timeline !== now.timeline)
     return { reason: "scene changed" };
+  if (
+    observation.current.phase !== now.state.phase ||
+    (now.state.phase && !canDecide(now.state))
+  )
+    return { reason: "control phase changed" };
   if (choice === "complete") return {};
   const current = moves(now.state);
   if (!Object.hasOwn(current, choice))

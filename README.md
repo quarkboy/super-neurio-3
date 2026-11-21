@@ -51,13 +51,17 @@ To record a standalone host, pass `--record PATH` after the ROM path (the direct
 
 ## Run the named gameplay fixtures
 
-Each fixture advances the native emulator from a known start. An independent check reads game memory to score the result. A change in lives or reaching the frame limit without meeting the goal fails the trial.
+Each fixture advances the native emulator from a known start. An independent check reads game memory to score the result. An unexpected change in lives or reaching the frame limit without meeting the goal fails the trial.
 
 | Fixture | Goal |
 | --- | --- |
 | `first-goomba` | Jump and squash the first Goomba in World 1-1. |
 | `cross-gap` | Cross the four-tile pit in World 1-1 while airborne and land on the far side. |
 | `map-to-level` | Enter the World 1-1 panel and reach the playable level entrance. |
+| `title-to-map` | Start a one-player game from the title and move from Start to the first World 1 junction. |
+| `death-to-map` | After falling into the 1-1 pit, lose exactly one life and move to the first junction on the map. |
+
+The control room and Neuro receive distinct updates for Mario dying, the life counter changing, and map input becoming available. A standing order survives the death and map return. Jev receives its next move request when input is available. Both map fixtures verify movement between two nodes.
 
 ```sh
 npm run fixture -- --list

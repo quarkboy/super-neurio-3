@@ -210,6 +210,36 @@ test("real host, console and Neuro protocol work together", async (t) => {
   assert.ok(fault.observations.some((o) => o.image));
   assert.ok(fault.observations.length <= 60);
   assert.ok(!JSON.stringify(fault).includes("test-only"));
+  // In paced play the same SDK order must survive death, debit and map return.
+  await ctrl("policy", { value: "rehearsal" });
+  await ctrl("pause");
+  await ctrl("load", { slot: "world1" });
+  await until((s) => s.state?.x === 53 && s.status === "Paused");
+  const returnOrder = "Keep running right. On the map, move right.";
+  action("return", returnOrder);
+  await until((s) => s.order === returnOrder);
+  await ctrl("resume");
+  await until((s) => s.state?.phase === "dying");
+  await until((s) => s.state?.lives === 3);
+  await until(
+    (s) =>
+      s.state?.phase === "map-ready" && s.state.x === 64 && s.state.y === 64,
+  );
+  const recovery = entries().filter(
+    (e) => e.type === "request" && e.observation.order === returnOrder,
+  );
+  assert.ok(recovery.some((e) => e.observation.current.phase === "level-play"));
+  assert.ok(recovery.some((e) => e.observation.current.phase === "map-ready"));
+  assert.ok(
+    recovery.every((e) =>
+      ["level-play", "map-ready"].includes(e.observation.current.phase),
+    ),
+  );
+  assert.ok(
+    messages.some(
+      (m) => m.command === "context" && m.data.message === "Mario lost a life.",
+    ),
+  );
   await ctrl("stop");
   await until((s) => s.status === "Stopped" && s.order === "");
 });

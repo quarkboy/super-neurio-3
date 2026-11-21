@@ -13,12 +13,33 @@ test("named encounters have independent goals and a replayable failure window", 
       encoding: "utf8",
       env: { ...process.env, TYPESAFE_API_KEY: "", NES_TRACE_DIR: dir },
     });
-  for (const name of ["first-goomba", "cross-gap", "map-to-level"]) {
+  for (const name of [
+    "first-goomba",
+    "cross-gap",
+    "map-to-level",
+    "title-to-map",
+    "death-to-map",
+  ]) {
     const trial = run("fixture", name);
     assert.equal(trial.status, 0, trial.stderr);
     const result = JSON.parse(trial.stdout);
     assert.equal(result.fixture, name);
     assert.ok(result.elapsedFrames > 0);
+    if (name === "death-to-map") {
+      const entries = readFileSync(
+        result.replay.replace(/\.jsonl$/, ".decisions.jsonl"),
+        "utf8",
+      )
+        .trimEnd()
+        .split("\n")
+        .map((line) => JSON.parse(line));
+      const requests = entries.filter((e) => e.type === "request");
+      assert.equal(requests.length, 1);
+      assert.equal(requests[0].frame, 750);
+      assert.equal(requests[0].observation.when_ordered.phase, "dying");
+      assert.equal(requests[0].observation.current.phase, "map-ready");
+      assert.equal(entries.find((e) => e.type === "pass").evidence.lives, 3);
+    }
     if (name === "cross-gap") {
       const journal = readFileSync(
         result.replay.replace(/\.jsonl$/, ".decisions.jsonl"),

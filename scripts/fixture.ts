@@ -4,7 +4,7 @@ import { createInterface } from "node:readline";
 import { fixtures, evidence } from "./fixtures.ts";
 import { findRom } from "../service/rom.ts";
 import { DecisionTrace } from "../service/decision-trace.ts";
-import { observe } from "../service/smb3.ts";
+import { canDecide, observe } from "../service/smb3.ts";
 import {
   decisionOptions,
   selectMove,
@@ -105,14 +105,15 @@ async function run(name, args) {
         raw = evidence(pkt);
       history.push(raw);
       journal.observe(pkt, state);
-      if (raw.lives !== first.lives)
+      const livesLost = first.lives - raw.lives;
+      if (livesLost < 0 || livesLost > (fixture.allowedLivesLost ?? 0))
         throw Error("Lives changed during the trial");
       if (fixture.success(raw, history)) {
         passed = true;
         break;
       }
       if (pkt.frame - start >= fixture.limit) break;
-      if (pkt.frame >= next && !pending && state.mode !== "transition") {
+      if (pkt.frame >= next && !pending && canDecide(state)) {
         const criteria = decisionOptions(options.policy, state);
         const observation = {
           order: fixture.order,

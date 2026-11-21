@@ -71,6 +71,18 @@ function nearbyFloorGap(cart, center) {
   return nearest;
 }
 
+function mapPhase(r, operation) {
+  // The map renderer is active long before directional input is accepted.
+  if (operation === 0x0d) {
+    if (r[0x5f2]) return r[0x3e6] === 4 ? "inventory" : "inventory-opening";
+    if (r[0x3e6]) return "inventory-closing";
+    return r[0x7b] ? "map-moving" : "map-ready";
+  }
+  if (operation === 0) return "world-intro";
+  if ([2, 0x0b, 0x0c].includes(operation)) return "map-return";
+  return operation === 0x10 ? "stage-entry" : "map-transition";
+}
+
 export function observe(packet) {
   const r = Buffer.from(packet.ram, "base64"),
     cart = Buffer.from(packet.cart, "base64");
@@ -89,8 +101,12 @@ export function observe(packet) {
     lives: r[0x736],
     coins: cart[0x1da2],
   };
-  if (mode === "map") return { ...base, x: coord(0x79, 0x77), y: r[0x75] };
-  if (mode !== "level") return base;
+  const mapOp = r[0x729];
+  if (mode === "map") {
+    const phase = mapPhase(r, mapOp);
+    return { ...base, phase, mapOp, x: coord(0x79, 0x77), y: r[0x75] };
+  }
+  if (mode !== "level") return { ...base, phase: mode };
   const x = coord(0x90, 0x75),
     y = coord(0xa2, 0x87);
   const nearby = [];
@@ -133,6 +149,25 @@ export function observe(packet) {
   }
   return {
     ...base,
+    phase: r[0xf1]
+      ? "dying"
+      : r[0xce]
+        ? "level-halted"
+        : // Player_XStart is zero during the verified 1-1 entrance initialization.
+          r[0x70a] === 1 &&
+            base.world === 1 &&
+            cart[0x1976] === 32 &&
+            cart[0x1978] === 0 &&
+            cart[0x197a] === 64 &&
+            !r[0xeb]
+          ? "stage-entry"
+          : "level-play",
+    ...(r[0xf1]
+      ? {
+          death:
+            { 1: "dying", 2: "offscreen", 3: "time-up" }[r[0xf1]] ?? "unknown",
+        }
+      : {}),
     x,
     y,
     vx: signed(r[0xbd]) / 16,
@@ -150,6 +185,32 @@ export function observe(packet) {
 
 export function describe(s) {
   if (!s) return "Waiting for the emulator.";
+  switch (s.phase) {
+    case "world-intro":
+      return `World ${s.world} is opening. Map control will follow.`;
+    case "map-return":
+      return `Returning to the World ${s.world} map. Movement will resume when Mario stops.`;
+    case "map-moving":
+      return `Mario is moving between nodes on the World ${s.world} map.`;
+    case "map-transition":
+      return `World ${s.world} map transition (operation ${s.mapOp}).`;
+    case "inventory":
+      return `The World ${s.world} map inventory is open. Press B to close it.`;
+    case "inventory-opening":
+      return "The map inventory is opening.";
+    case "inventory-closing":
+      return "The map inventory is closing.";
+    case "stage-entry":
+      return "Entering the stage. Waiting for Mario to gain control.";
+    case "dying":
+      return s.death === "offscreen"
+        ? "Mario fell offscreen and is losing a life."
+        : s.death === "time-up"
+          ? "Time ran out. Mario is losing a life."
+          : "Mario is dying.";
+    case "level-halted":
+      return "Play is temporarily halted.";
+  }
   if (s.mode === "map")
     return `World ${s.world} map. Mario is at (${s.x}, ${s.y}). Choose a direction or enter a stage.`;
   if (s.mode === "title")
@@ -202,8 +263,20 @@ export function gapOnFrame(packet, state) {
   };
 }
 const hold = (mask, frames) => ({ mask, frames });
+export function canDecide(s) {
+  return ["title", "map-ready", "inventory", "level-play"].includes(s.phase);
+}
 export function moves(s) {
   const list = { wait: ["Release the controller briefly", [hold(0, 15)]] };
+  if (s.phase && !canDecide(s)) return list;
+  if (s.phase === "inventory")
+    return {
+      ...list,
+      close_inventory: [
+        "Press B to close the map inventory",
+        [hold(2, 2), hold(0, 12)],
+      ],
+    };
   if (s.mode === "title")
     list.start = ["Press Start once", [hold(8, 2), hold(0, 12)]];
   if (s.mode === "map") {
@@ -279,7 +352,11 @@ export function outcome(before, after) {
   if (after.lives < before.lives && before.mode !== "title")
     return "Mario lost a life.";
   if (before.mode !== after.mode) return describe(after);
-  if (after.mode !== "level") return "";
+  const phaseEvent =
+    before.phase !== after.phase && after.phase !== "map-moving"
+      ? describe(after)
+      : "";
+  if (after.mode !== "level" || after.phase === "dying") return phaseEvent;
   if (before.form !== after.form)
     return "Mario changed to " + after.form + " form.";
   if (before.coins !== after.coins) return "Mario collected a coin.";
@@ -292,7 +369,7 @@ export function outcome(before, after) {
     )
       return "Mario stomped a " + a.name + ".";
   }
-  return "";
+  return phaseEvent;
 }
 
 // This limited, local controller makes the integration testable without an API account.
@@ -301,6 +378,10 @@ export function rehearsal(order, s, options) {
   const first = (...names) =>
     names.find((n) => Object.hasOwn(options, n)) ?? "wait";
   if (s.mode === "title") return first("start");
+  if (s.phase === "inventory")
+    return /close|exit|back to (the )?map/.test(t)
+      ? first("close_inventory")
+      : "wait";
   if (s.mode === "map")
     return first(
       ...["enter", "up", "down", "left", "right"].filter((n) => t.includes(n)),

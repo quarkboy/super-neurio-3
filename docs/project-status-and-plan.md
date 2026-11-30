@@ -94,11 +94,12 @@ A full rerun of all eight worlds at X = 90% with every fix below, ten lives and 
 | 6-1 | Cleared on life 5, later died out | A jump rated safe hit a Ptooie’s spike ball every time; single forecasts used a fake frame-counter phase. | Clears (life 1) |
 | 7-8 | Died out near x = 2750 | Same forecast error. | Clears (life 4) |
 | 7-5 | Shuttled between pipes near x = 800 | The map read hidden coin blocks as open air, allowed low hops and walk-offs to travel as far as a full jump, and the motor could not lift grab blocks. Both time-ups came from repeating the same dead ends. | Clears (life 1, 302 decisions, 19,198 of about 22,600 frames on the clock) |
+| 7-9 | Cleared once in 657 decisions, then not in 700 | The platform map was missing three links of the girder maze, so the explorer had to find them physically. | Clears (life 2, 573 decisions). Life 1 runs out its clock near the start. |
 | 5-tower-up | Stuck in a pipe loop | Went back down the arrival pipe instead of searching for the unused exit, then had no way to use the vine in the sky room. | Clears (life 1) |
 
 ### Still open
 
-Ten courses do not clear. 7-2, 5-tower-up and 7-5 were fixed after the rerun above and each clears on the first life.
+Nine courses do not clear. 7-2, 5-tower-up, 7-5 and 7-9 were fixed after the rerun above.
 
 | Stage | What happens | What it appears to need |
 |---|---|---|
@@ -107,7 +108,6 @@ Ten courses do not clear. 7-2, 5-tower-up and 7-5 were fixed after the rerun abo
 | 7-1, 7-6 | Vertical rooms; 7-6 has screen wrap. | Not examined. |
 | 7-4 | Dies out in its second, underwater room. | Not examined. |
 | 7-7 | Loops near x = 1850. | Not examined; this stage is known for needing a star run. |
-| 7-9 | A girder maze. Cleared once on its third life after 657 decisions; did not clear in 700 on a later run. | Three links on the real route are missing from the platform map, so the explorer has to find them physically: a drop off the very lip of a girder, and two jumps up through one-tile holes. |
 | 7-fort-1 | Wanders between x = 500 and x = 1250. | Not examined; this stage is known for needing flight. |
 | 8-bowser | Reaches Bowser’s room, then moves between safe spots until the cap. | A tactic for the fight. The director has none. |
 | 8-fort-1 | Used the door at x = 552 about 330 times; it opens into a sealed cell. | The map now has both layouts and all door links, but fortress maps have no goal (there is no end card), and the last doors are hidden until a P-switch is pressed. The director knows nothing about P-switches. |
@@ -133,6 +133,7 @@ Ten courses do not clear. 7-2, 5-tower-up and 7-5 were fixed after the rerun abo
 - **Walk-off reach.** A walk-off now gets only the time it takes to fall that far, so it cannot drift 72 px while dropping one tile.
 - **Grab blocks in the motor.** Only the explorer could lift a grab block. The motor’s own menu now offers it wherever one is within reach. [Motor](../service/course-motor.ts)
 - **Stalls are remembered for the session.** A stalled connection used to be avoided for 150 decisions, so each new life relearned it and ran out the clock.
+- **Holes in the floor above.** Where the floor above has a one-tile opening beside the end of a platform, the map adds a jump straight up through it, up to four tiles. Its sampled arcs move sideways too fast to fit. For a connection that lifts a grab block out of a wall it also tries a landing 24 px further in, past the joint left standing; allowing that everywhere sent the World 3 airship to the wrong landing.
 - **Dying on a mapped connection** makes it expensive for the next 300 decisions, so the next life goes another way if the map has one.
 - **Giant Land exit pipe.** The sideways exit in World 4 uses its own tiles and is now recognized. [Portals](../service/course-motor.ts)
 - **Autoscroll.** Three changes: heading for a drop-off edge counts as lining up the takeoff while Mario stands directly above the lower deck; a “back up, then take a running jump” move exists for ledges higher than a standing jump; and when the quick menu’s best suggestion only holds position, the full planner is used if it can offer a rehearsed route through the scrolling room. [Scroll goals](../scripts/course-goals.ts) · [Quick menu](../scripts/course-decision-menu.ts) · [Verified planner](../scripts/verified-course.ts)

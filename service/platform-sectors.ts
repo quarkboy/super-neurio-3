@@ -2,7 +2,7 @@ import { stageTile } from "./stage-routes.ts";
 
 // Immutable cache format. Each edge is tagged for every form that can use it.
 // Suits with the same body size share the flood fill and motion samples.
-export const sectorVersion = 14;
+export const sectorVersion = 16;
 const AIR = 0,
   LEDGE = 1,
   SOLID = 2,
@@ -231,14 +231,35 @@ function connections(
         });
     }
   }
+  // A one-tile hole in the floor above, beside the end of the upper platform.
+  // Mario rises straight through it and steps onto the platform; the sampled
+  // arcs below move sideways too fast to fit. A standing jump clears four tiles.
+  if (dy < 0 && dy >= -64) {
+    const rowA = a.top >> 4, rowB = b.top >> 4;
+    for (const [c, landing] of [[(b.left >> 4) - 1, b.left + 8], [b.right >> 4, b.right - 8]]) {
+      const fromX = clamp(c * 16 + 8, a.left + 4, a.right - 4);
+      if (Math.abs(fromX - (c * 16 + 8)) > 20) continue;
+      let open = true;
+      for (let r = rowB - Math.ceil(layer.height / 16); r < rowA && open; r++) open = empty(at(d, c, r));
+      // Headroom over the landing tile as well.
+      for (let r = rowB - Math.ceil(layer.height / 16); r < rowB && open; r++) open = at(d, landing >> 4, r) < SOLID;
+      if (open) best.set("hole/" + c, {
+        to: b.id, fromX, x: landing, y: b.top, cost: 48 - dy, forms, action: "jump", shell: false, flight: false,
+      });
+    }
+  }
   // Test takeoffs at both lips and beneath the edge of an overlapping shelf.
   const xs = new Set([a.left + 8, a.right - 8]);
   for (const offset of [8, 24, 48]) {
     xs.add(clamp(b.left - offset, a.left + 8, a.right - 8));
     xs.add(clamp(b.right + offset, a.left + 8, a.right - 8));
   }
-  for (const start of xs) {
-    const end = clamp(start, b.left + 8, b.right - 8),
+  // Landing a little further in clears the joint left standing where a grab
+  // block was lifted out of a wall. Kept to that case: elsewhere the nearer
+  // landing is the one the scrolling rooms aim for.
+  for (const [start, inset] of [...xs].flatMap((x) => [[x, 8], [x, 24]])) {
+    if (inset > 8 && b.right - b.left < 48) continue;
+    const end = clamp(start, b.left + inset, b.right - inset),
       dx = end - start;
     // 68 is the jump that just clears a four-tile step under a low ceiling,
     // where the full 82 would hit it.
@@ -332,7 +353,7 @@ function connections(
           }
           previous = feet;
         }
-        if (blocked) continue;
+        if (blocked || (inset > 8 && !lift)) continue;
         const add = (usable: number, action: string, shell = false) => {
           usable &= forms;
           if (flight) usable &= TAIL;

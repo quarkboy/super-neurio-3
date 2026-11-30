@@ -805,8 +805,13 @@ const RNG_ACTORS = new Set([
   0x81, 0x82, 0x83, 0x84, // Hammer / Boomerang / Sledge / Fire Bros
   0x89, // Angry Sun
   0x9e, 0x9f, // Podoboo, Fire Chomp
-  0xad, // Rocky Wrench
 ]);
+// Rocky Wrench (0xad) is deliberately absent. Its only random read is the
+// wrench's starting Y velocity, and the native host forecasts a lone
+// trajectory beside one from the live RNG, so the single forecast is exact.
+
+// Seeded trajectories per move beside any other RNG actor. Never the live seed.
+export const RNG_ACTOR_SAMPLES = 4;
 
 const DECK_ACTORS = new Set([
   0x26, 0x27, 0x28, 0x36, 0x37, 0x38, 0x3a, 0x3c, 0x3e, 0x44, 0x54,
@@ -976,7 +981,8 @@ export function hasRngActor(packet) {
 }
 
 export function courseRngSamples(packet, requested: number) {
-  return requested > 1 && !hasRngActor(packet) ? 1 : requested;
+  if (requested <= 1) return requested;
+  return hasRngActor(packet) ? Math.min(requested, RNG_ACTOR_SAMPLES) : 1;
 }
 
 export function spadeMoves(bonusType: number) {

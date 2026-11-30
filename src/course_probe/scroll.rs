@@ -1,9 +1,9 @@
 use super::{
-    ControlDeck, HashSet, HeadlessMode, Serialize, coord, display_feet, on_deck, player_x, stable,
+    Fork, HashSet, Serialize, coord, display_feet, on_deck, player_x, stable,
     static_feet, y_coord,
 };
 
-fn rail_approach(deck: &ControlDeck) -> i32 {
+fn rail_approach(deck: &Fork) -> i32 {
     let b = deck.bus();
     let x = player_x(deck);
     let feet = display_feet(deck);
@@ -33,7 +33,7 @@ pub struct ScrollRoute {
 }
 
 pub fn scroll_route(
-    start: &ControlDeck,
+    start: &Fork,
     goal_x: i32,
     goal_y: i32,
     budget: usize,
@@ -56,7 +56,7 @@ pub fn scroll_route(
 }
 
 fn search(
-    start: &ControlDeck,
+    start: &Fork,
     goal_x: i32,
     goal_y: i32,
     budget: usize,
@@ -67,7 +67,7 @@ fn search(
     const FRAMES: usize = 24;
     let spikes = super::moving_ceiling(start);
     struct Branch {
-        deck: ControlDeck,
+        deck: Fork,
         path: Vec<usize>,
         score: i32,
     }
@@ -110,8 +110,7 @@ fn search(
             recipes.push(vec![3; 8]);
         }
     }
-    let mut base = start.clone();
-    base.set_headless_mode(HeadlessMode::NO_VIDEO | HeadlessMode::NO_AUDIO);
+    let base = start.clone();
     let mut beam = vec![Branch {
         deck: base,
         path: Vec::new(),
@@ -133,8 +132,7 @@ fn search(
                     for (i, masks) in recipes.iter().enumerate() {
                         let mut deck = node.deck.clone();
                         for &mask in masks {
-                            super::apply_buttons(&mut deck, mask);
-                            super::vblank::clock_frame(&mut deck)?;
+                            deck.tick(mask)?;
                         }
                         let b = deck.bus();
                         let x = player_x(&deck);

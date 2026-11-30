@@ -156,6 +156,8 @@ try {
     null,
     settings.skipVblankWait,
     clock,
+    undefined,
+    true,
   );
   if (profiler) {
     live = profiler.instrument(live, "live");

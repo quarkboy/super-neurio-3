@@ -57,7 +57,7 @@ fn idle_lines(b: &Bus) -> u16 {
     lines / 18 * 18
 }
 
-pub(super) fn clock_frame(deck: &mut ControlDeck) -> Result<(), String> {
+pub(crate) fn clock_frame(deck: &mut ControlDeck) -> Result<(), String> {
     if !*ENABLED {
         let _ = deck.clock_frame().map_err(|e| e.to_string())?;
         return Ok(());

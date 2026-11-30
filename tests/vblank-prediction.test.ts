@@ -12,6 +12,9 @@ test("prediction clocks skip VBlank waits and PPU dots only on speculative forks
   const dir = mkdtempSync(join(tmpdir(), "vblank-forks-"));
   const stage = stages.find((s) => s.id === "2-pyramid")!;
   const hosts = [];
+  // This test measures the exact emulator's prediction clocks, not the logic core.
+  const logicCore = process.env.NES_PREDICTION_LOGIC_CORE;
+  process.env.NES_PREDICTION_LOGIC_CORE = "0";
   try {
     assert.equal((await prepareEntrances(dir, [stage])).size, 0);
     for (const mode of ["exact", "vblank", "event-ppu", "deferred"]) {
@@ -84,6 +87,8 @@ test("prediction clocks skip VBlank waits and PPU dots only on speculative forks
       }
     }
   } finally {
+    if (logicCore === undefined) delete process.env.NES_PREDICTION_LOGIC_CORE;
+    else process.env.NES_PREDICTION_LOGIC_CORE = logicCore;
     for (const h of hosts) h.close();
     rmSync(dir, { recursive: true, force: true });
   }

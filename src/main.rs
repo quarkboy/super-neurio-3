@@ -1,5 +1,7 @@
 mod controller;
 mod course_probe;
+mod fork;
+mod logic_core;
 mod landing_probe;
 mod trace;
 use base64::{Engine, engine::general_purpose::STANDARD};
@@ -111,7 +113,12 @@ struct Host {
     shell_impact: Option<[u16; 2]>,
     step_clock: Option<(usize, std::time::Duration)>,
     endpoints: course_probe::Endpoints,
+    reference_endpoints: course_probe::Endpoints,
     deck: ControlDeck,
+    // An explorer host's stepped state. Once set (outside verify mode) it is
+    // the host's state and `deck` is stale until the next exact checkpoint loads.
+    core: Option<logic_core::LogicCore>,
+    logic_steps: bool,
     restored_pixels: Option<Vec<u8>>,
     frame: u64,
     playing: bool,
@@ -123,6 +130,7 @@ struct Host {
 impl Host {
     fn tick(&mut self) -> Result<Option<u64>, String> {
         self.endpoints.clear();
+        self.reference_endpoints.clear();
         let (mask, decision) = self
             .controller
             .next_frame(|address| self.deck.bus().peek(address));
@@ -140,6 +148,18 @@ impl Host {
         }
         self.frame += 1;
         Ok(decision)
+    }
+
+    fn on_core(&self) -> bool {
+        self.core.is_some() && !fork::verifying()
+    }
+
+    // The state forecasts start from.
+    fn fork(&self) -> fork::Fork {
+        match &self.core {
+            Some(core) if !fork::verifying() => fork::Fork::Logic(core.clone()),
+            _ => fork::Fork::seed(&self.deck),
+        }
     }
 
     fn pixels(&mut self) -> &[u8] {
@@ -164,8 +184,10 @@ impl Host {
 
     fn snapshot(&mut self, preview: bool, audio: bool) -> Result<(), String> {
         let bus = self.deck.bus();
+        let core = self.core.as_ref().filter(|_| !fork::verifying());
+        let preview = preview && core.is_none();
         let read = |start: u16, end: u16| {
-            STANDARD.encode((start..end).map(|a| bus.peek(a)).collect::<Vec<_>>())
+            STANDARD.encode((start..end).map(|a| core.map_or_else(|| bus.peek(a), |c| c.peek(a))).collect::<Vec<_>>())
         };
         let mut msg = json!({"frame": self.frame, "playing":self.playing, "mask":self.mask,
             "timeline":self.timeline, "inputActive":self.controller.active(),
@@ -244,8 +266,14 @@ impl Host {
         } else {
             (None, bytes)
         };
-        self.deck.load_state(state).map_err(|e| e.to_string())?;
-        self.restored_pixels = pixels;
+        if let Some(body) = state.strip_prefix(b"NESLOGIC1") {
+            self.core = Some(fork::restore_core(body)?);
+            self.restored_pixels = None;
+        } else {
+            self.deck.load_state(state).map_err(|e| e.to_string())?;
+            self.core = None;
+            self.restored_pixels = pixels;
+        }
         self.controller.clear();
         self.mask = 0;
         self.timeline += 1;
@@ -298,10 +326,20 @@ impl Host {
         let path = format!("run/{slot}.state");
         let tmp = format!("{path}.tmp");
         let mut bytes = b"NESFRAME1".to_vec();
-        bytes.extend_from_slice(self.pixels());
-        self.deck
-            .save_state(&mut bytes)
-            .map_err(|e| e.to_string())?;
+        if let Some(core) = self.core.as_ref().filter(|_| !fork::verifying()) {
+            if forecast_key {
+                return Err("A host stepped on the logic core has no forecast key".into());
+            }
+            // Same envelope as an exact checkpoint, without a picture.
+            bytes.resize(bytes.len() + 256 * 240 * 4, 0);
+            bytes.extend_from_slice(b"NESLOGIC1");
+            bytes.extend_from_slice(&core.to_bytes());
+        } else {
+            bytes.extend_from_slice(self.pixels());
+            self.deck
+                .save_state(&mut bytes)
+                .map_err(|e| e.to_string())?;
+        }
         fs::write(&tmp, bytes).map_err(|e| e.to_string())?;
         fs::rename(tmp, path).map_err(|e| e.to_string())?;
         if forecast_key {
@@ -329,6 +367,21 @@ impl Host {
             | Command::ProbeLandings { .. } | Command::CourseAtlas | Command::LinkedLayout { .. }
             | Command::MapRoutes | Command::ScrollRoute { .. }) {
             self.endpoints.clear();
+            self.reference_endpoints.clear();
+        }
+        if self.on_core()
+            && !matches!(cmd, Command::Step { .. } | Command::ProbeCourse { .. } | Command::ScrollRoute { .. }
+                | Command::Save { .. } | Command::Load { .. } | Command::Quit)
+        {
+            println!("{}", json!({"error":"this host's state is on the logic core; load an exact checkpoint first"}));
+            return Ok(true);
+        }
+        if fork::verifying()
+            && !matches!(cmd, Command::Step { .. } | Command::ProbeCourse { .. } | Command::ScrollRoute { .. }
+                | Command::Save { .. } | Command::Quit | Command::CourseAtlas | Command::LinkedLayout { .. }
+                | Command::MapRoutes | Command::ProbeLandings { .. })
+        {
+            self.core = None;
         }
         match cmd {
             Command::CourseAtlas | Command::LinkedLayout { .. } | Command::MapRoutes | Command::ProbeCourse { .. } | Command::ScrollRoute { .. } => {
@@ -343,7 +396,7 @@ impl Host {
                         course_probe::map_routes(&self.deck).map(|routes| json!({"routes":routes}))
                     }
                     Command::ScrollRoute { x, y, budget, autoscroll } if batch => {
-                        course_probe::scroll_route(&self.deck, x, y, budget, autoscroll).map(|route| json!({"routes":route}))
+                        course_probe::scroll_route(&self.fork(), x, y, budget, autoscroll).map(|route| json!({"routes":route}))
                     }
                     Command::ProbeCourse { moves, profile, trace_simulations, summarize_rng, endpoints, share_prefixes } if batch => {
                         let simulations = trace_simulations.then(|| std::sync::Mutex::new(Vec::new()));
@@ -352,7 +405,18 @@ impl Host {
                         let start = profile.then(Instant::now);
                         let previous_skips = course_probe::vblank::scanlines_skipped();
                         let previous_dots = course_probe::vblank::dots_skipped();
-                        course_probe::run(&self.deck, &moves, summarize_rng, &mut self.endpoints, endpoints, timing.as_mut(), simulations.as_ref(), share_prefixes).map(|forecasts| {
+                        let reference = if fork::verifying() {
+                            fork::force_exact(true);
+                            let exact = course_probe::run(fork::Fork::seed(&self.deck), &moves, summarize_rng, &mut self.reference_endpoints, endpoints, None, None, share_prefixes);
+                            fork::force_exact(false);
+                            exact.ok()
+                        } else {
+                            None
+                        };
+                        course_probe::run(self.fork(), &moves, summarize_rng, &mut self.endpoints, endpoints, timing.as_mut(), simulations.as_ref(), share_prefixes).map(|forecasts| {
+                            if let Some(reference) = &reference {
+                                course_probe::verify(reference, &forecasts);
+                            }
                             if let (Some(mut t), Some(start)) = (timing, start) {
                                 t.native_ms = start.elapsed().as_secs_f64() * 1000.0;
                                 t.skipped_scanlines = course_probe::vblank::scanlines_skipped() - previous_skips;
@@ -484,7 +548,46 @@ impl Host {
                 }
             }
             Command::Input(input) => self.change(Change::Input(input), trace)?,
-            Command::Step { mask, frames, trace_simulations, watch_shell_brick, .. } if batch => {
+            Command::Step { mask, frames, trace_simulations, watch_shell_brick, preview, .. } if batch => {
+                // Raw held input with no picture is all an explorer rehearsal needs.
+                let raw = mask.filter(|_| {
+                    self.logic_steps && trace.is_none() && !self.playing && preview == Some(false) && !self.controller.active()
+                });
+                if raw.is_some() && self.core.is_none() {
+                    self.core = fork::seed_core(&self.deck);
+                }
+                if self.on_core() {
+                    let Some(mask) = raw else {
+                        println!("{}", json!({"error":"this host's state is on the logic core; step it with a mask and preview false"}));
+                        return Ok(true);
+                    };
+                    let mut core = self.core.take().unwrap();
+                    let started = trace_simulations.then(Instant::now);
+                    let mut done = 0;
+                    for _ in 0..frames {
+                        let contact = watch_shell_brick
+                            .and_then(|slot| course_probe::ShellBricks::before(fork::View::Logic(&core), slot));
+                        core.set_buttons(mask);
+                        core.clock_frame();
+                        done += 1;
+                        if let Some(point) = contact.and_then(|c| c.impact(fork::View::Logic(&core))) {
+                            self.shell_impact = Some(point);
+                            break;
+                        }
+                    }
+                    if core.unsupported != 0 {
+                        println!("{}", json!({"error":"The logic core met hardware it does not model"}));
+                    }
+                    self.core = Some(core);
+                    self.frame += done;
+                    self.mask = mask;
+                    self.restored_pixels = None;
+                    self.step_clock = started.map(|s| (done as usize, s.elapsed()));
+                    return Ok(true);
+                }
+                // In verify mode the core shadows the exact emulator instead.
+                let mut shadow = self.core.take().filter(|_| raw.is_some());
+                let before = self.frame;
                 self.step_clock = trace_simulations.then_some((0, std::time::Duration::ZERO));
                 if frames > 0
                     && let Some(mask) = mask
@@ -493,12 +596,22 @@ impl Host {
                 }
                 if mask.is_some() || self.playing {
                     for _ in 0..frames {
-                        let contact = watch_shell_brick.and_then(|slot| course_probe::ShellBricks::before(&self.deck, slot));
+                        let contact = watch_shell_brick.and_then(|slot| course_probe::ShellBricks::before(self.deck.bus(), slot));
                         self.advance(trace)?;
-                        if let Some(point) = contact.and_then(|c| c.impact(&self.deck)) {
+                        if let Some(point) = contact.and_then(|c| c.impact(self.deck.bus())) {
                             self.shell_impact = Some(point);
                             break;
                         }
+                    }
+                }
+                if let (Some(core), Some(mask)) = (shadow.as_mut(), raw) {
+                    let advanced = (self.frame - before) as usize;
+                    for _ in 0..advanced {
+                        core.set_buttons(mask);
+                        core.clock_frame();
+                    }
+                    if course_probe::verify_step(&self.deck, core, advanced) {
+                        self.core = shadow;
                     }
                 }
             }
@@ -536,7 +649,14 @@ impl Host {
                     Err(error) => println!("{}", json!({"error":error})),
                 }
             }
-            Command::Quit => return Ok(false),
+            Command::Quit => {
+                if fork::verifying() {
+                    let (total, differed) = course_probe::verify_totals();
+                    let (frames, steps) = course_probe::verify_step_totals();
+                    eprintln!("LOGIC_VERIFY total: {differed} of {total} forecasts differed from the exact emulator; {steps} steps differed over {frames} stepped frames");
+                }
+                return Ok(false);
+            }
         }
         Ok(true)
     }
@@ -592,11 +712,15 @@ fn main() -> Result<(), String> {
             .with_filter(VideoFilter::Pixellate),
     );
     deck.load_rom_path(rom).map_err(|e| e.to_string())?;
+    fork::load_rom(rom);
     let mut host = Host {
         step_clock: None,
         shell_impact: None,
         endpoints: course_probe::Endpoints::default(),
+        reference_endpoints: course_probe::Endpoints::default(),
         deck,
+        core: None,
+        logic_steps: fork::host_steps_enabled(),
         restored_pixels: None,
         frame: 0,
         playing: !batch,

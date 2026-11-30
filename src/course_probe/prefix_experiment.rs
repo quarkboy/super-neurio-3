@@ -36,7 +36,7 @@ fn prefix_tree_matches_recorded_moves() {
     assert!(work.emulated_frames < work.logical_frames);
     for ((i, seed), slot) in tasks.into_iter().zip(slots) {
         let mut base = deck.clone();
-        seed_rng(&mut base, seed.unwrap());
+        seed_rng(&mut base, seed.unwrap(), moves[i].rng_samples);
         let (expected, frames, path) = run_single(
             base,
             &moves[i],

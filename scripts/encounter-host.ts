@@ -21,7 +21,7 @@ export async function saveFork(host, probe, packet) {
   );
 }
 
-export async function openEncounterHost(directory, recordPath = null, skipVblankWait = false, eventPpu: boolean | "deferred" = false, executable = "target/debug/nes-host") {
+export async function openEncounterHost(directory, recordPath = null, skipVblankWait = false, eventPpu: boolean | "deferred" = false, executable = "target/debug/nes-host", logicSteps = false) {
   const proc = spawn(
     resolve(executable),
     [
@@ -32,7 +32,15 @@ export async function openEncounterHost(directory, recordPath = null, skipVblank
     {
       cwd: directory,
       env: { ...process.env, NES_PREDICTION_VBLANK_SKIP: skipVblankWait || eventPpu ? "1" : "0",
-        NES_PREDICTION_EVENT_PPU: eventPpu === "deferred" ? "deferred" : eventPpu ? "1" : "0" },
+        NES_PREDICTION_EVENT_PPU: eventPpu === "deferred" ? "deferred" : eventPpu ? "1" : "0",
+        // Forecasts use the logic-only core wherever the fastest prediction clock was
+        // already chosen. Set it to 0 for the exact emulator, or to verify to run both
+        // and report differing forecasts on stderr.
+        NES_PREDICTION_LOGIC_CORE: process.env.NES_PREDICTION_LOGIC_CORE ?? (eventPpu === "deferred" ? "1" : "0"),
+        // An explorer host may also keep its own rehearsed state on the logic core. Such a
+        // host answers only step, probe_course, scroll_route, save and load until it loads
+        // an exact checkpoint again. Never set this for the host that plays the real game.
+        NES_HOST_LOGIC_STEPS: process.env.NES_HOST_LOGIC_STEPS ?? (logicSteps && eventPpu === "deferred" ? "1" : "0") },
       stdio: ["pipe", "pipe", "inherit"],
     },
   );

@@ -1,15 +1,12 @@
 //! Input-only forecasts from the live NES. All speculative state stays in clones.
-use super::BUTTONS;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use serde::{Deserialize, Serialize};
-use tetanes_core::{
-    control_deck::{ControlDeck, HeadlessMode},
-    input::Player,
-};
+use super::fork::{Fork, Peek};
+use tetanes_core::control_deck::ControlDeck;
 pub(crate) mod vblank;
 
 #[derive(Deserialize, Debug)]
@@ -63,7 +60,7 @@ pub struct Snapshot {
 #[derive(Serialize)]
 pub struct Forecast {
     #[serde(skip)]
-    retained: Option<Box<ControlDeck>>,
+    retained: Option<Box<Fork>>,
     #[serde(rename = "grounded_wait", skip_serializing_if = "Option::is_none")]
     measured_wait: Option<usize>,
     #[serde(skip_serializing_if = "is_zero")]
@@ -110,7 +107,7 @@ struct NeutralHandoff {
     grounded: bool,
 }
 
-fn neutral_check(d: &ControlDeck, prune: bool, measure_wait: bool, trace: MoveTrace) -> Result<NeutralCheck, String> {
+fn neutral_check(d: &Fork, prune: bool, measure_wait: bool, trace: MoveTrace) -> Result<NeutralCheck, String> {
     let mut trial = trace.trial("neutral", None);
     let mut fork = d.clone();
     let mut check = NeutralCheck::default();
@@ -186,11 +183,11 @@ struct Follow {
     deck_x: Option<i32>,
 }
 
-fn moving_ceiling(d: &ControlDeck) -> bool {
+fn moving_ceiling(d: &Fork) -> bool {
     let b = d.bus();
     b.peek(0x100) == 0xa0 && b.peek(0x70a) != 0 && b.peek(0x3de) == 0 && b.peek(0x7a01) == 3
 }
-fn static_feet(d: &ControlDeck) -> bool {
+fn static_feet(d: &Fork) -> bool {
     if !stable(d) || on_deck(d) {
         return false;
     }
@@ -211,7 +208,7 @@ fn static_feet(d: &ControlDeck) -> bool {
 
 // Count tested single-move continuations. Keep the actual inputs for a witness
 // so it can be selected at the following decision, even after menu grouping.
-fn followups(d: &ControlDeck, lanes: usize, known: Option<[i32; 2]>, safe_wait: Option<usize>, immediate_evasion: bool, threatened: bool, trace: MoveTrace) -> Result<Follow, String> {
+fn followups(d: &Fork, lanes: usize, known: Option<[i32; 2]>, safe_wait: Option<usize>, immediate_evasion: bool, threatened: bool, trace: MoveTrace) -> Result<Follow, String> {
     let mut result = Follow {
         wait_frames: 0,
         jump_frames: 0,
@@ -388,7 +385,7 @@ fn followups(d: &ControlDeck, lanes: usize, known: Option<[i32; 2]>, safe_wait: 
     }
     Ok(result)
 }
-fn snapshot(d: &ControlDeck) -> Snapshot {
+fn snapshot(d: &Fork) -> Snapshot {
     let b = d.bus();
     let bytes = |lo, hi| STANDARD.encode((lo..hi).map(|a| b.peek(a)).collect::<Vec<_>>());
     Snapshot {
@@ -397,16 +394,16 @@ fn snapshot(d: &ControlDeck) -> Snapshot {
         cart: bytes(0x6000, 0x8000),
     }
 }
-fn coord(d: &ControlDeck, lo: u16, hi: u16) -> i32 {
+fn coord(d: &Fork, lo: u16, hi: u16) -> i32 {
     i32::from(d.bus().peek(lo)) + 256 * i32::from(d.bus().peek(hi))
 }
-fn y_coord(d: &ControlDeck, lo: u16, hi: u16) -> i32 {
+fn y_coord(d: &Fork, lo: u16, hi: u16) -> i32 {
     i32::from(d.bus().peek(lo)) + 256 * i32::from(d.bus().peek(hi) as i8)
 }
-fn player_x(d: &ControlDeck) -> i32 {
+fn player_x(d: &Fork) -> i32 {
     coord(d, 0x90, 0x75) + 8
 }
-fn display_feet(d: &ControlDeck) -> i32 {
+fn display_feet(d: &Fork) -> i32 {
     let feet = y_coord(d, 0xa2, 0x87) + 32;
     let b = d.bus();
     if moving_ceiling(d) {
@@ -415,7 +412,7 @@ fn display_feet(d: &ControlDeck) -> i32 {
         feet
     }
 }
-fn on_deck(d: &ControlDeck) -> bool {
+fn on_deck(d: &Fork) -> bool {
     let b = d.bus();
     let x = player_x(d);
     let feet = coord(d, 0xa2, 0x87) + 32;
@@ -429,16 +426,8 @@ fn on_deck(d: &ControlDeck) -> bool {
             && b.peek(0xd8) == 0
     })
 }
-fn tick(d: &mut ControlDeck, mask: u8) -> Result<(), String> {
-    apply_buttons(d, mask);
-    let _ = d.clock_frame().map_err(|e| e.to_string())?;
-    Ok(())
-}
-fn apply_buttons(d: &mut ControlDeck, mask: u8) {
-    let pad = d.joypad_mut(Player::One);
-    for (i, b) in BUTTONS.into_iter().enumerate() {
-        pad.set_button(b, mask & (1 << i) != 0);
-    }
+fn tick(d: &mut Fork, mask: u8) -> Result<(), String> {
+    d.tick_exact_clock(mask)
 }
 
 mod scroll;
@@ -446,7 +435,7 @@ mod prefix;
 #[cfg(test)]
 mod prefix_experiment;
 pub use scroll::scroll_route;
-fn stable(d: &ControlDeck) -> bool {
+fn stable(d: &Fork) -> bool {
     let b = d.bus();
     b.peek(0xd8) == 0
         && b.peek(0xf1) == 0
@@ -458,7 +447,7 @@ fn stable(d: &ControlDeck) -> bool {
 }
 // One more independently executable jump from the exact first touchdown, with
 // neutral waits before takeoff to let the camera reveal a new platform.
-fn onward(d: &ControlDeck, trace: MoveTrace) -> Result<Option<i32>, String> {
+fn onward(d: &Fork, trace: MoveTrace) -> Result<Option<i32>, String> {
     let mut best = None;
     for (index, (delay, dir, hold)) in [
         (1, 128, 36),
@@ -500,12 +489,21 @@ fn onward(d: &ControlDeck, trace: MoveTrace) -> Result<Option<i32>, String> {
     }
     Ok(best)
 }
-fn seed_rng(d: &mut ControlDeck, sample_idx: usize) {
+// Rocky Wrench ($AD) reads RNG once, for the thrown wrench's starting Y
+// velocity. A lone trajectory keeps the live RNG there and forecasts it exactly.
+fn exact_rng_actor(d: &Fork) -> bool {
+    let b = d.bus();
+    (0..5).any(|i| b.peek(0x661 + i) == 2 && b.peek(0x671 + i) == 0xad)
+}
+fn seed_rng(d: &mut Fork, sample_idx: usize, samples: usize) {
+    if samples <= 1 && exact_rng_actor(d) {
+        return;
+    }
     // Overwrite SMB3's 10-byte PRNG pool ($0781..=$078A) and the hidden global
     // enemy-timing phase counter Counter_1 ($0015) with deterministic non-live
-    // sample values so forecasts never peek at the live NES RNG or hidden AI phase.
+    // sample values so sampled forecasts never peek at the live NES RNG or hidden AI phase.
     let mut x = (sample_idx as u64 + 1).wrapping_mul(0x9e37_79b9_7f4a_7c15);
-    let wram = &mut d.bus_mut().wram;
+    let wram = d.wram_mut();
     for i in 0..10 {
         x ^= x >> 12;
         x ^= x << 25;
@@ -515,7 +513,7 @@ fn seed_rng(d: &mut ControlDeck, sample_idx: usize) {
     }
     wram[0x15] = (sample_idx as u8).wrapping_mul(37).wrapping_add(19);
 }
-fn boss_hits(d: &ControlDeck) -> i32 {
+fn boss_hits(d: &Fork) -> i32 {
     let b = d.bus();
     if b.peek(0x70a) == 10 && b.peek(0x22) == 0 {
         for i in 0..5 {
@@ -563,11 +561,11 @@ fn boss_hits(d: &ControlDeck) -> i32 {
     }
     0
 }
-fn inv_count(d: &ControlDeck) -> usize {
+fn inv_count(d: &Fork) -> usize {
     let b = d.bus();
     (0x7d80..0x7d9c).filter(|&a| b.peek(a) != 0).count()
 }
-fn objective_won(d: &ControlDeck, base_inv: usize) -> bool {
+fn objective_won(d: &Fork, base_inv: usize) -> bool {
     let b = d.bus();
     if b.peek(0x7974) & 128 != 0 {
         return true;
@@ -587,7 +585,7 @@ fn objective_won(d: &ControlDeck, base_inv: usize) -> bool {
     }
     false
 }
-fn took_damage(d: &ControlDeck, base_suit: u8, base_flash: u8, base_suit_lost: u8) -> bool {
+fn took_damage(d: &Fork, base_suit: u8, base_flash: u8, base_suit_lost: u8) -> bool {
     let b = d.bus();
     b.peek(0xf1) == 0
         && (b.peek(0xed) < base_suit
@@ -600,7 +598,7 @@ struct CoursePath {
     #[serde(skip_serializing_if = "Option::is_none")]
     exit_contact: Option<[i32; 2]>,
 }
-type MoveEnd = (ControlDeck, usize, CoursePath);
+type MoveEnd = (Fork, usize, CoursePath);
 
 // Sample the breakable tiles in the kicked shell's swept contact area before
 // one NES frame. A changed tile while that same shell is sliding is the impact.
@@ -612,9 +610,8 @@ pub(super) struct ShellBricks {
 }
 
 impl ShellBricks {
-    pub(super) fn before(d: &ControlDeck, slot: u8) -> Option<Self> {
+    pub(super) fn before<B: Peek>(b: B, slot: u8) -> Option<Self> {
         if slot >= 5 { return None; }
-        let b = d.bus();
         let slot = u16::from(slot);
         if !matches!(b.peek(0x661 + slot), 3..=5) { return None; }
         let x = i32::from(b.peek(0x91 + slot)) + 256 * i32::from(b.peek(0x76 + slot));
@@ -640,8 +637,7 @@ impl ShellBricks {
         Some(contact)
     }
 
-    pub(super) fn impact(&self, d: &ControlDeck) -> Option<[u16; 2]> {
-        let b = d.bus();
+    pub(super) fn impact<B: Peek>(&self, b: B) -> Option<[u16; 2]> {
         if b.peek(0x661 + self.slot) != 5 || b.peek(0x671 + self.slot) != self.actor { return None; }
         let addr = *self.cells[..self.count].iter().find(|&&addr| !(0x67..=0x70).contains(&b.peek(addr)))?;
         let offset = addr - 0x6000;
@@ -666,19 +662,19 @@ struct MoveProgress {
 }
 
 impl MoveProgress {
-    fn new(d: &ControlDeck) -> Self {
+    fn new(d: &Fork) -> Self {
         Self { frames: 0, path: vec![[player_x(d), display_feet(d)]], air: false, settled: 0,
             previous_position: [player_x(d), y_coord(d, 0xa2, 0x87) + 32],
             tracking_departure: d.bus().peek(0x70a) != 0 && d.bus().peek(0x3de) == 0 && d.bus().peek(0x571) == 0,
             exit_contact: None }
     }
 
-    fn record_point(&mut self, d: &ControlDeck) {
+    fn record_point(&mut self, d: &Fork) {
         let pt = [player_x(d), display_feet(d)];
         if self.path.last() != Some(&pt) { self.path.push(pt); }
     }
 
-    fn observe(&mut self, d: &ControlDeck, track_landing: bool) -> bool {
+    fn observe(&mut self, d: &Fork, track_landing: bool) -> bool {
         self.frames += 1;
         if self.frames % 2 == 0 { self.record_point(d); }
         let b = d.bus();
@@ -700,7 +696,7 @@ impl MoveProgress {
         false
     }
 
-    fn finish(mut self, d: ControlDeck) -> MoveEnd {
+    fn finish(mut self, d: Fork) -> MoveEnd {
         self.record_point(&d);
         (d, self.frames, CoursePath { path: self.path, exit_contact: self.exit_contact })
     }
@@ -708,15 +704,15 @@ impl MoveProgress {
 
 fn is_zero(n: &usize) -> bool { *n == 0 }
 
-fn run_single(mut d: ControlDeck, m: &Maneuver, trace: MoveTrace, seed: Option<usize>) -> Result<MoveEnd, String> {
+fn run_single(mut d: Fork, m: &Maneuver, trace: MoveTrace, seed: Option<usize>) -> Result<MoveEnd, String> {
     let mut trial = trace.trial("move", seed);
     let mut progress = MoveProgress::new(&d);
     for &mask in &m.masks {
-        let contact = m.stop_on_shell_brick.and_then(|slot| ShellBricks::before(&d, slot));
+        let contact = m.stop_on_shell_brick.and_then(|slot| ShellBricks::before(d.bus(), slot));
         let was_air = m.pause_on_footing && d.bus().peek(0xd8) != 0;
         trial.tick(&mut d, mask)?;
         if progress.observe(&d, m.jump) || (m.jump && progress.settled == 3)
-            || contact.and_then(|c| c.impact(&d)).is_some() { break; }
+            || contact.and_then(|c| c.impact(d.bus())).is_some() { break; }
         if m.pause_on_footing {
             let air = d.bus().peek(0xd8) != 0;
             if air != was_air && (!air || mask & 1 == 0) { break; }
@@ -724,8 +720,7 @@ fn run_single(mut d: ControlDeck, m: &Maneuver, trace: MoveTrace, seed: Option<u
     }
     Ok(progress.finish(d))
 }
-fn forecast(mut d: ControlDeck, m: &Maneuver, follow_lanes: usize, retain: bool, trace: MoveTrace) -> Result<Forecast, String> {
-    d.set_headless_mode(HeadlessMode::NO_VIDEO | HeadlessMode::NO_AUDIO);
+fn forecast(mut d: Fork, m: &Maneuver, follow_lanes: usize, retain: bool, trace: MoveTrace) -> Result<Forecast, String> {
     if m.map {
         let mut trial = trace.trial("map", None);
         let start_x = d.bus().peek(0x79);
@@ -801,7 +796,7 @@ fn forecast(mut d: ControlDeck, m: &Maneuver, follow_lanes: usize, retain: bool,
         let mut exit_contacts = Vec::new();
         for k in 0..n {
             let mut fork = d.clone();
-            seed_rng(&mut fork, k);
+            seed_rng(&mut fork, k, n);
             let (end_d, end_f, end_p) = run_single(fork, m, trace, Some(k))?;
             let alive = end_d.bus().peek(0xf1) == 0;
             if alive {
@@ -848,7 +843,7 @@ fn forecast(mut d: ControlDeck, m: &Maneuver, follow_lanes: usize, retain: bool,
         )
     } else {
         if m.rng_samples == 1 {
-            seed_rng(&mut d, 0);
+            seed_rng(&mut d, 0, 1);
         }
         let (end_d, end_f, end_p) = run_single(d, m, trace, (m.rng_samples == 1).then_some(0))?;
         (end_d, end_f, end_p, None)
@@ -860,7 +855,7 @@ fn forecast(mut d: ControlDeck, m: &Maneuver, follow_lanes: usize, retain: bool,
     Ok(f)
 }
 fn finish_forecast(
-    d: &ControlDeck,
+    d: &Fork,
     m: &Maneuver,
     frames: usize,
     path: CoursePath,
@@ -950,11 +945,10 @@ struct Trial<'a> {
 }
 
 impl Trial<'_> {
-    fn tick(&mut self, deck: &mut ControlDeck, mask: u8) -> Result<(), String> {
-        apply_buttons(deck, mask);
-        if self.started.is_none() { return vblank::clock_frame(deck); }
+    fn tick(&mut self, deck: &mut Fork, mask: u8) -> Result<(), String> {
+        if self.started.is_none() { return deck.tick(mask); }
         let start = Instant::now();
-        vblank::clock_frame(deck)?;
+        deck.tick(mask)?;
         let elapsed = start.elapsed();
         self.clock += elapsed;
         self.frames += 1;
@@ -1008,7 +1002,7 @@ pub struct BatchProfile {
     finish_ms: Option<f64>,
 }
 
-#[derive(Debug, Default, Deserialize, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq)]
 #[serde(rename_all = "snake_case")]
 pub enum EndpointMode {
     #[default]
@@ -1018,7 +1012,7 @@ pub enum EndpointMode {
 }
 
 struct Endpoint {
-    deck: Box<ControlDeck>,
+    deck: Box<Fork>,
     path: CoursePath,
     safe_wait: Option<usize>,
 }
@@ -1051,7 +1045,7 @@ impl Endpoints {
 }
 
 pub fn run(
-    d: &ControlDeck,
+    base: Fork,
     moves: &[Maneuver],
     summarize_rng: bool,
     endpoints: &mut Endpoints,
@@ -1070,8 +1064,6 @@ pub fn run(
     if moves.is_empty() {
         return Ok(Vec::new());
     }
-    let mut base = d.clone();
-    base.set_headless_mode(HeadlessMode::NO_VIDEO | HeadlessMode::NO_AUDIO);
     let workers = std::thread::available_parallelism().map_or(1, usize::from);
     let tree = share_prefixes && moves.len() > 1 && !summarize_rng
         && mode != EndpointMode::Reuse && moves.iter().all(|m| !m.check_next && !m.map && !m.pause_on_footing);
@@ -1136,7 +1128,7 @@ pub fn run(
                                     ((*end.deck).clone(), moves[mi].masks.len(), end.path.clone())
                                 } else {
                                     let mut fork = base.clone();
-                                    seed_rng(&mut fork, k);
+                                    seed_rng(&mut fork, k, moves[mi].rng_samples);
                                     run_single(fork, &moves[mi], trace(mi), Some(k))?
                                 };
                                 *sample_slots[ti].lock().unwrap() = Some(out);
@@ -1221,7 +1213,7 @@ pub fn run(
                         // Reconstruct just the representative if its compact
                         // outcome was cached without the full console state.
                         let mut fork = base.clone();
-                        seed_rng(&mut fork, k);
+                        seed_rng(&mut fork, k, m.rng_samples);
                         let fresh = run_single(fork, m, trace(mi), Some(k))?;
                         sampled_frames += fresh.1;
                         reused_samples -= 1;
@@ -1399,15 +1391,78 @@ pub fn run(
     }
     Ok(forecasts)
 }
+static STEPPED: AtomicUsize = AtomicUsize::new(0);
+static STEP_DIFFERED: AtomicUsize = AtomicUsize::new(0);
+
+// Compare an explorer step on the logic core with the same step on the exact
+// emulator. Returns whether live memory matched; the stack page is excluded.
+pub fn verify_step(exact: &ControlDeck, core: &crate::logic_core::LogicCore, frames: usize) -> bool {
+    let bus = exact.bus();
+    let diffs: Vec<u16> = (0..0x100u16).chain(0x200..0x800).chain(0x6000..0x8000)
+        .filter(|&a| bus.peek(a) != core.peek(a)).collect();
+    let total = STEPPED.fetch_add(frames, Ordering::Relaxed) + frames;
+    if !diffs.is_empty() {
+        let differed = STEP_DIFFERED.fetch_add(1, Ordering::Relaxed) + 1;
+        eprintln!("LOGIC_VERIFY step differed after {frames} frames at {:04x?}{} ({differed} differing steps in {total} stepped frames)",
+            &diffs[..diffs.len().min(8)], if diffs.len() > 8 { format!(" and {} more", diffs.len() - 8) } else { String::new() });
+    }
+    diffs.is_empty()
+}
+
+pub fn verify_step_totals() -> (usize, usize) {
+    (STEPPED.load(Ordering::Relaxed), STEP_DIFFERED.load(Ordering::Relaxed))
+}
+
+static VERIFIED: AtomicUsize = AtomicUsize::new(0);
+static DIFFERED: AtomicUsize = AtomicUsize::new(0);
+
+// Compare logic-core forecasts with the exact emulator's for the same probe.
+// The stack page is excluded: bytes below the stack pointer are dead and
+// depend on which instruction the last interrupt happened to land on.
+pub fn verify(reference: &[Forecast], forecasts: &[Forecast]) {
+    let normal = |f: &Forecast| {
+        let mut v = serde_json::to_value(f).unwrap_or_default();
+        if let Some(ram) = v.get("ram").and_then(|r| r.as_str()).and_then(|r| STANDARD.decode(r).ok()) {
+            let mut ram = ram;
+            ram[0x100..0x200].fill(0);
+            v["ram"] = STANDARD.encode(ram).into();
+        }
+        // Wall-clock timings exist only on the profiled run.
+        if let Some(fields) = v.as_object_mut() {
+            fields.remove("landing_profile");
+        }
+        v
+    };
+    let mut lines = Vec::new();
+    for (i, (a, b)) in reference.iter().zip(forecasts).enumerate() {
+        let (a, b) = (normal(a), normal(b));
+        if a != b {
+            let mut keys: Vec<_> = a.as_object().into_iter().flatten()
+                .filter(|(k, v)| b.get(k.as_str()) != Some(*v)).map(|(k, _)| k.as_str()).collect();
+            keys.extend(b.as_object().into_iter().flatten()
+                .filter(|(k, _)| a.get(k.as_str()).is_none()).map(|(k, _)| k.as_str()));
+            lines.push(format!("move {i} [{}]", keys.join(",")));
+        }
+    }
+    let total = VERIFIED.fetch_add(forecasts.len(), Ordering::Relaxed) + forecasts.len();
+    let differed = DIFFERED.fetch_add(lines.len(), Ordering::Relaxed) + lines.len();
+    if !lines.is_empty() {
+        eprintln!("LOGIC_VERIFY {differed}/{total} forecasts differ so far; this probe: {}", lines.join("; "));
+    }
+}
+
+pub fn verify_totals() -> (usize, usize) {
+    (VERIFIED.load(Ordering::Relaxed), DIFFERED.load(Ordering::Relaxed))
+}
+
 // Ask the retail loader to expand the linked layout and generic exit in
 // isolated machines. These are potential rooms; discovery is not reachability.
-fn load_layout(d: &ControlDeck, junction: u8) -> Result<Option<ControlDeck>, String> {
+fn load_layout(d: &Fork, junction: u8) -> Result<Option<Fork>, String> {
     if junction == 3 && !(0x8000..0xc000).contains(&coord(d, 0x7dfe, 0x7dff)) {
         return Ok(None);
     }
     let mut fork = d.clone();
-    fork.set_headless_mode(HeadlessMode::NO_VIDEO | HeadlessMode::NO_AUDIO);
-    fork.bus_mut().wram[0x3de] = junction;
+    fork.wram_mut()[0x3de] = junction;
     let flag = d.bus().peek(0x3df);
     for t in 0..155 {
         tick(&mut fork, 0)?;
@@ -1424,6 +1479,7 @@ fn load_layout(d: &ControlDeck, junction: u8) -> Result<Option<ControlDeck>, Str
 }
 
 pub fn atlas(d: &ControlDeck) -> Result<Vec<Snapshot>, String> {
+    let d = &Fork::exact(d);
     let mut rooms = Vec::new();
     for junction in [3, 4] {
         if let Some(fork) = load_layout(d, junction)? {
@@ -1445,14 +1501,14 @@ pub struct LayoutEntrance {
 // Offline layout extraction. The retail loader consults the source screen's
 // junction table. Never write a coordinate or loader flag to the live deck.
 pub fn linked_layout(start: &ControlDeck, path: &[LayoutEntrance]) -> Result<Vec<Snapshot>, String> {
-    let mut deck = start.clone();
+    let mut deck = Fork::exact(start);
     for portal in path {
         if ![2, 3, 4].contains(&portal.junction) {
             return Err("Unknown layout junction".into());
         }
         let x = portal.x.saturating_sub(8).to_le_bytes();
         let y = portal.y.saturating_sub(16).to_le_bytes();
-        let ram = &mut deck.bus_mut().wram;
+        let ram = deck.wram_mut();
         ram[0x90] = x[0];
         ram[0x75] = x[1];
         ram[0xa2] = y[0];
@@ -1478,9 +1534,9 @@ pub struct MapRoute {
 }
 
 fn map_step(
-    d: &ControlDeck,
+    d: &Fork,
     seq: &[u8],
-) -> Result<(ControlDeck, Vec<u8>, Vec<[i32; 2]>, bool, bool), String> {
+) -> Result<(Fork, Vec<u8>, Vec<[i32; 2]>, bool, bool), String> {
     let mut fork = d.clone();
     let start_x = fork.bus().peek(0x79);
     let start_y = fork.bus().peek(0x75);
@@ -1523,8 +1579,7 @@ fn map_step(
 }
 
 pub fn map_routes(d: &ControlDeck) -> Result<Vec<MapRoute>, String> {
-    let mut base = d.clone();
-    base.set_headless_mode(HeadlessMode::NO_VIDEO | HeadlessMode::NO_AUDIO);
+    let base = Fork::exact(d);
     let start_x = base.bus().peek(0x79);
     let start_y = base.bus().peek(0x75);
 
@@ -1545,7 +1600,7 @@ pub fn map_routes(d: &ControlDeck) -> Result<Vec<MapRoute>, String> {
     let mut visited: HashSet<(u8, u8)> = HashSet::new();
     let mut found: HashSet<(u8, u8)> = HashSet::new();
     let mut routes: Vec<MapRoute> = Vec::new();
-    let mut queue: VecDeque<(u8, u8, ControlDeck, Vec<u8>, Vec<[i32; 2]>, usize)> =
+    let mut queue: VecDeque<(u8, u8, Fork, Vec<u8>, Vec<[i32; 2]>, usize)> =
         VecDeque::new();
 
     visited.insert((start_x, start_y));

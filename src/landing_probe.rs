@@ -37,14 +37,14 @@ pub struct Landing {
 fn coord(bus: &Bus, lo: u16, hi: u16) -> i32 {
     i32::from(bus.peek(lo)) + 256 * i32::from(bus.peek(hi))
 }
-pub(super) fn tile(bus: &Bus, x: i32, row: i32) -> Option<u8> {
+pub(super) fn tile<B: super::fork::Peek>(bus: B, x: i32, row: i32) -> Option<u8> {
     if !(0..3840).contains(&x) || !(0..27).contains(&row) {
         return None;
     }
     let col = x / 16;
     Some(bus.peek((0x6000 + (col / 16) * 432 + row * 16 + col % 16) as u16))
 }
-pub(super) fn kind(bus: &Bus, t: u8) -> u8 {
+pub(super) fn kind<B: super::fork::Peek>(bus: B, t: u8) -> u8 {
     let q = u16::from(t >> 6);
     if t >= bus.peek(0x7e98 + q) {
         b'#'
@@ -54,7 +54,7 @@ pub(super) fn kind(bus: &Bus, t: u8) -> u8 {
         b'.'
     }
 }
-pub(super) fn clipped(bus: &Bus, x: i32, row: i32) -> bool {
+pub(super) fn clipped<B: super::fork::Peek>(bus: B, x: i32, row: i32) -> bool {
     if bus.peek(0x563) != 0 || bus.peek(0x3ef) != 0 {
         return false;
     }

@@ -81,11 +81,11 @@ export async function openDeadlineCourse(
   compact = true,
 ) {
   const hosts = [];
-  async function hostAt(name) {
+  async function hostAt(name, logicSteps = false) {
     const dir = join(work, name);
     mkdirSync(join(dir, "run"), { recursive: true });
     copyFileSync(statePath(live.dir, "world1"), statePath(dir, "world1"));
-    const host = await openEncounterHost(dir, null, true, "deferred");
+    const host = await openEncounterHost(dir, null, true, "deferred", undefined, logicSteps);
     hosts.push(host);
     return host;
   }
@@ -93,9 +93,9 @@ export async function openDeadlineCourse(
   try {
     fast = await hostAt("deadline");
     shadow = await hostAt("prefetch");
-    search = await hostAt("prefetch-search");
+    search = await hostAt("prefetch-search", true);
     alternate = await hostAt("alternates");
-    alternateSearch = await hostAt("alternate-search");
+    alternateSearch = await hostAt("alternate-search", true);
   } catch (err) {
     for (const h of hosts) h.close();
     throw err;

@@ -1,4 +1,4 @@
-use super::{ControlDeck, Maneuver, MoveEnd, MoveProgress, MoveTrace, ShellBricks, Simulation, seed_rng};
+use super::{Fork, Maneuver, MoveEnd, MoveProgress, MoveTrace, ShellBricks, Simulation, seed_rng};
 use serde::Serialize;
 use std::collections::BTreeMap;
 use std::sync::{Mutex, mpsc};
@@ -22,7 +22,7 @@ type Task = (usize, Seed); // move index and RNG sample, in caller output order
 
 #[derive(Clone)]
 struct State {
-    deck: ControlDeck,
+    deck: Fork,
     progress: MoveProgress,
 }
 
@@ -86,10 +86,10 @@ impl Batch<'_> {
                 if mask != other {
                     break;
                 }
-                let contact = first.stop_on_shell_brick.and_then(|slot| ShellBricks::before(&job.state.deck, slot));
+                let contact = first.stop_on_shell_brick.and_then(|slot| ShellBricks::before(job.state.deck.bus(), slot));
                 trial.tick(&mut job.state.deck, mask)?;
                 advanced += 1;
-                terminal = job.state.progress.observe(&job.state.deck, jump) || contact.and_then(|c| c.impact(&job.state.deck)).is_some();
+                terminal = job.state.progress.observe(&job.state.deck, jump) || contact.and_then(|c| c.impact(job.state.deck.bus())).is_some();
                 if terminal || (jump && job.state.progress.settled == 3) {
                     break;
                 }
@@ -125,7 +125,7 @@ impl Batch<'_> {
 }
 
 pub(super) fn simulate(
-    base: &ControlDeck,
+    base: &Fork,
     moves: &[Maneuver],
     tasks: &[Task],
     ends: &[Mutex<Option<MoveEnd>>],
@@ -148,7 +148,8 @@ pub(super) fn simulate(
         ids.sort_unstable_by(|&a, &b| batch.movement(a).masks.cmp(&batch.movement(b).masks));
         let mut deck = base.clone();
         if let Some(k) = seed {
-            seed_rng(&mut deck, k);
+            let samples = ids.iter().map(|&id| moves[tasks[id].0].rng_samples).max().unwrap_or(1);
+            seed_rng(&mut deck, k, samples);
         }
         let progress = MoveProgress::new(&deck);
         sender

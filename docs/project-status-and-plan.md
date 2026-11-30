@@ -1,6 +1,57 @@
 # Super Neurio 3 — project status and plan
 
-Updated November 27, 2026.
+Updated November 30, 2026.
+
+**Gary can play Super Mario Bros. 3 one decision at a time.** She has cleared World 1 continuously, solved the World 2 pyramid, and beaten the World 2 airship in an isolated run. The autonomous explorer has also demonstrated entrance-to-clear routes for all 36 play courses in Worlds 1–3. The central integration gap is getting Gary through World 2 on one continuous timeline, including finding and boarding the airship again after a death.
+
+## What has been demonstrated
+
+| Who chose the moves | Result | Evidence |
+|---|---|---|
+| Gary / GLM, continuous World 1 campaign | All nine encounters from power-on to the playable World 2 map, in 381 decisions with one death. | [Campaign record](experiments/world1-course-motor.md) |
+| Gary, continuous World 2 attempt | Cleared 11 encounters, including the pyramid and quicksand. The run reached the airship, lost a life there and stopped when the map runner could not finish boarding it again. | [Campaign progress](../run/gary-world2-live-Dfa8q7/progress.json) |
+| Gary, isolated World 2 courses | Cleared the pyramid in 61 decisions on one life and the airship in 69 on one life, on earlier menu revisions. | [Pyramid replay](../run/gary-course-2-pyramid-qXa0Zt/replay.html) · [Airship replay](../run/gary-course-2-airship-2R6n8S/replay.html) |
+| Autonomous explorer, individual entrances | Verified all 36 play courses in Worlds 1–3, including all 20 numbered stages, the multi-door fortresses and the three airships. Worlds 4–8 have partial coverage from the original survey. | [Stage results](experiments/stage-objectives.md) · [Eight-world survey](experiments/campaign-explorer-scorecard.md) |
+| Director recommendation chosen every turn, latest boss tests | Cleared the World 2 airship from two saved entrances in 74 and 73 decisions, each on the first life. Both took 18 decisions in the boss room, including the wand. The World 2 fortress cleared in 36 decisions on one life. | [Morton replay](../run/profile-live-2-airship-verified-F9KROD/replay.html) · [Second entrance](../run/profile-live-2-airship-verified-DuchRF/replay.html) · [Boom Boom replay](../run/profile-live-2-fort-1-verified-ueH14S/replay.html) |
+
+## What Gary controls
+
+The stream goal is an engaging player who can choose, fail and learn across lives. The map handles level selection. Inside a course, the SDK sends the level goal and room goal as context. At each pause Gary receives a short-term target and up to ten numbered moves with English descriptions, relevant coordinates and estimated progress. The director can recommend a move, but Gary chooses what the emulator actually executes. On a retry the director remembers sightings, transitions and failed approaches while the course restores its terrain. Repeated approaches can trigger a hint and distinct alternatives. [Live play guide](../README.md#play-a-course-with-gary-and-the-explorer)
+
+The explorer caches standable platforms and their connections from level data. A* finds routes that account for Mario’s form, clearance, shell access and flight. A broken brick updates the affected connections. Autoscroll goals can tell Mario to wait for a platform to appear, then move to it. The motor forecasts candidate inputs, checks whether coasting or a follow-up jump leaves Mario safe, and samples multiple enemy timings when relevant. [Geometry and routing](../scripts/course-sectors.ts) · [Course motor](../service/course-motor.ts)
+
+The latest boss change gives a positioning move credit for the stomp it makes possible on the next decision. At Morton decision 59, the old jump hit in five of eight forecasts and killed Mario in three. An eight-frame tap right followed by a jump left also hit in five, with all eight surviving. The director rechecked the attack from the actual landing. In a separate test, after two forced waits, its first free choice jumped and landed a stomp. [Branch results](../run/morton-decision59/branch-results.json) · [Forced-wait trial](../run/morton-decision59/wait-control/result.json)
+
+## Latency and watching a run
+
+Both the default deadline mode and `--verified-menu` automatically enable the VBlank wait shortcut and deferred PPU synchronization for headless predictions. The first skips eligible stretches of the game's idle polling loop. The second batches PPU clock updates between synchronization points. Live controller input and replay rendering use the exact clock. The World 2 airship timings below already include both speedups. [Course clock defaults](../scripts/gary-course.ts) · [Native prediction clock](../src/course_probe/vblank.rs)
+
+The game clock pauses while Gary decides. The default deadline mode prepares up to three likely next menus while she thinks and prioritizes urgent checks on a cache miss. The 200 ms target covers pause-to-menu delivery. Gary’s response time is measured separately. Verified-menu mode takes the time to test continuations and can fall back to the full planner. [Menu modes and timing](../README.md#play-a-course-with-gary-and-the-explorer)
+
+Forecasts now run on a logic-only core that executes the game’s 6502 code and interrupts without the picture or sound hardware. One frame costs 30–40 µs on a single core, against about 390 µs on the fastest prediction clock and 1,200 µs on the stock emulator. The explorer’s rehearsal steps use the same core. The host that plays the real game still uses the exact emulator. [Logic core](../src/logic_core.rs) · [Fork selection](../src/fork.rs) · [Switches and checks](../README.md#play-a-course-with-gary-and-the-explorer)
+
+With the director’s recommendation chosen every turn, verified-menu preparation for the World 2 airship fell from 40.7 s to 4.6 s over the run. The median went from 407 ms to 46 ms, P95 from 1,690 ms to 152 ms, and the slowest turn from 1,780 ms to 355 ms. The World 2 fortress now takes 3.5 s in total, with a 73 ms median, 180 ms P95 and 243 ms slowest turn. Both still clear on one life, in 79 and 39 decisions. These measurements cover menu preparation with the game paused; deadline mode has not been timed since the change. [Airship before](../run/logic-core-validation/airship-before.jsonl) · [Airship after](../run/logic-core-validation/airship-logic-core.jsonl) · [Fortress after](../run/logic-core-validation/fort-1-logic-core.jsonl)
+
+The core was checked against the exact emulator in two ways. From 71 stage entrances in Worlds 1–3, 2,092 of 2,130 unbroken 180-frame forecasts with random held inputs matched on every frame; 37 differed for a frame or two and matched again, and one N-Spade forecast stayed different. In full planner runs of five stages, 1 of 9,683 forecasts differed. Explorer steps matched except for 11 single frames in the fortress, ten of them consecutive during a door transition while the room was loading. Dead bytes below the stack pointer are excluded from these comparisons. [Forecast sweep](../run/logic-core-validation/forecast-sweep) · [Planner verification logs](../run/logic-core-validation)
+
+Random enemies are sampled less. Beside an active RNG actor the director now runs four generated seeds per move, down from eight. Two seeds were too few: the first attack on Morton read as safe in both and killed Mario. Rocky Wrench is no longer sampled, because its only random read is the thrown wrench’s starting vertical speed; a lone forecast beside one uses the live RNG and is exact. [Seed policy](../service/course-motor.ts)
+
+To watch Gary use the verified planner, run this from the project root in Fedora WSL with the native host, ROM and Gary profile ready. Open the watch window and click **Enable sound**. It shows the current target arrow, the menu and the chosen input. Each saved replay lets you inspect the same decision alongside its predicted and actual trajectory. [Watch window](http://127.0.0.1:4183/)
+
+```sh
+npm run gary:course -- --stage=2-airship --verified-menu --watch
+```
+
+## Open milestones
+
+1. Run actual Gary on the updated boss menus and compare her choices with the recommendation-only controls. Track lives, repeated approaches, decisions to clear and menu latency.
+2. Recheck airship relocation and boarding after a death, then verify a continuous World 2 clear through the transition to the World 3 map.
+3. Validate Gary in game order through the World 3 courses the explorer has solved, then extend coverage through Worlds 4–8. A continuous eight-world clear remains open.
+4. Once progression is reliable, test play with the clock running while the model thinks. The proposed first trial uses one-third or half game speed and measures whether a move is still viable when the reply arrives.
+
+<details>
+<summary>November 27 World 1 milestone, detailed scorecard and earlier plan</summary>
+
 
 The goal is for Neuro to play Super Mario Bros. 3 one decision at a time. She chooses where to land, whether to wait on a sinking platform, or whether to enter a pipe. The motor handles the button timing. Her choices can cost a life. The first campaign milestone is a recorded run from power-on through every World 1 encounter to a playable World 2 map.
 
@@ -73,3 +124,5 @@ npm run directed:world1 -- run/watch-1-1/world1-motor/new-scroll-trial 1-4 --scr
 # Independently verify an isolated course archive
 npm run directed:world1:verify -- run/watch-1-1/world1-motor/1-4-deck-followups
 ```
+
+</details>

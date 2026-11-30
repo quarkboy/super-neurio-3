@@ -485,7 +485,11 @@ test("Dry Bones uses one forecast unless another active enemy warrants sampling"
   r[0x671] = r[0x672] = 0x3f;
   assert.equal(samples(),1);
   r[0x672] = 0x4b; // Boom Boom
-  assert.equal(samples(),8);
+  assert.equal(samples(),4);
+  r[0x672] = 0x0e; // Koopaling
+  assert.equal(samples(),4);
+  r[0x672] = 0xad; // Rocky Wrench: one exact forecast from the live RNG
+  assert.equal(samples(),1);
   r[0x662] = 0;
   assert.equal(samples(),1);
 });

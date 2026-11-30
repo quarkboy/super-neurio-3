@@ -154,6 +154,7 @@ pub fn replay(
     rom: &Path,
     host: &mut Host,
     through: Option<(u64, u64)>,
+    mut present: impl FnMut(&mut Host) -> Result<(), String>,
 ) -> Result<(), String> {
     let file = File::open(path).map_err(|e| e.to_string())?;
     let mut lines = BufReader::new(file).lines();
@@ -222,6 +223,7 @@ pub fn replay(
                         "Replay diverged at frame {frame}, timeline {timeline}: expected {result:?}, actual {actual:?}"
                     ));
                 }
+                present(host)?;
                 (frame, timeline)
             }
             Entry::End { frame, timeline } => {

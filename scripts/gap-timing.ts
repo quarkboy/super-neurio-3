@@ -91,6 +91,7 @@ async function trial(mode, delay, lead) {
         frame: latest.frame,
       },
       choice,
+      paced ? "jev" : "rehearsal",
     );
     if (valid.reason || !valid.steps) {
       result.reason = valid.reason || "completion before landing";
@@ -168,11 +169,12 @@ async function trial(mode, delay, lead) {
           current: state,
           last_event: "Approaching the pit.",
           previous_move: "run_right",
+          ...(paced ? { timing: { clock: "Real time, about 60 frames per second. This trial asks for one move only." } } : {}),
           buttons: p.mask,
           frame: p.frame,
         };
         const options = decisionOptions(paced ? "jev" : "rehearsal", state);
-        if (!options.jump_at_edge || p.mask !== 130)
+        if (!(paced ? options.jump_right : options.jump_at_edge) || p.mask !== 130)
           throw Error("Unexpected observation at the request point");
         journal.event("order", p, {
           orderId: 1,

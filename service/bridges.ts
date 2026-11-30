@@ -93,30 +93,52 @@ export function neuroBridge(url, accept, current, status) {
 }
 
 export const moveInstructions =
-  "Which next controller move best follows the quoted order given Mario's current state? Pick complete only with observed evidence the wish has already happened. In terrain rows the player starts at column 2, row 2; # is solid, = a platform, . passable, ? unknown. For floorGap, leftDx and rightDx are signed pixels from Mario's center to the two banks (positive is right). leftY and rightY increase downward.";
+  "Which next controller move best follows the quoted order given Mario's current state? Pick complete only with observed evidence the wish has already happened. In terrain rows the player starts at column 2, row 2; # is solid, = a platform, . passable, ? unknown. For floorGap, leftDx and rightDx are signed pixels from Mario's center to the two banks (positive is right). leftY and rightY increase downward. Velocities vx and vy are in pixels per emulated frame. Positive vx is right; positive vy is down.";
 
-export async function jevChoice(state, options, signal, onResponse?) {
+export const padQuestions = {
+  direction: { type: "choice", instructions: "Which directional input do you hold this turn to carry out the order?",
+    criteria: { left: "Run left", neutral: "Release horizontal controls", right: "Run right" } },
+  jump: { type: "choice", instructions: "Which A-button input do you combine with the direction this turn? Mario can take off on the ground and steer in the air.",
+    criteria: { release: "Leave A released", tap: "Short jumps on each landing",
+      hold: "Full height jumps on each landing", delay: "Leave A released for 15 frames, then full height jumps on landings" } },
+};
+
+export async function jevRequest(state, questions, signal, screenJpeg?: Buffer) {
+  const screenRef = screenJpeg && crypto.randomUUID();
   const res = await fetch("https://api.typesafe.ai/v1/systemone", {
     method: "POST",
     signal,
     headers: {
       "content-type": "application/json",
       authorization: "Bearer " + process.env.TYPESAFE_API_KEY,
+      ...(screenRef && { "TypeSafe-Danger-Zone-Images": "true" }),
     },
     body: JSON.stringify({
       model: process.env.JEV_MODEL || "jev-1.14.0",
-      state,
-      questions: {
-        move: {
-          type: "choice",
-          instructions: moveInstructions,
-          criteria: options,
-        },
-      },
+      state: screenRef ? { ...state, screen: screenRef } : state,
+      ...(screenRef && { assets: { [screenRef]: {
+        type: "image", format: "jpg", data_base64: screenJpeg.toString("base64"),
+      } } }),
+      questions,
     }),
   });
   if (!res.ok) throw Error("Jev returned HTTP " + res.status);
-  const body = await res.json();
+  return res.json();
+}
+
+export async function jevChoice(state, options, signal, onResponse?, questions?, screenJpeg?: Buffer) {
+  const body = await jevRequest(state, questions ?? {
+    move: { type: "choice", instructions: moveInstructions, criteria: options },
+  }, signal, screenJpeg);
+  if (questions) {
+    const answers = Object.fromEntries(Object.entries(questions).map(([key, q]) => {
+      const selected = body.answers?.[key]?.choice;
+      if (!Object.hasOwn(q.criteria, selected)) throw Error("Jev returned an unknown " + key);
+      return [key, selected];
+    }));
+    onResponse?.({ model: body.model, usage: body.usage, answers: body.answers });
+    return answers.direction + "_" + answers.jump;
+  }
   onResponse?.({
     model: body.model,
     usage: body.usage,

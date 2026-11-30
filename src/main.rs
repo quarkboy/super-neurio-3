@@ -1,4 +1,6 @@
 mod controller;
+mod course_probe;
+mod landing_probe;
 mod trace;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use controller::{Change, Controller, Hold, Input};
@@ -12,7 +14,7 @@ use serde::Deserialize;
 use serde_json::json;
 use std::{
     env, fs,
-    io::{self, BufRead},
+    io::{self, BufRead, BufWriter, Write},
     path::Path,
     sync::mpsc,
     thread,
@@ -22,6 +24,7 @@ use tetanes_core::{
     control_deck::{Config, ControlDeck},
     input::{JoypadBtn, Player},
     memory::RamState,
+    video::VideoFilter,
 };
 use trace::Recorder;
 
@@ -39,16 +42,75 @@ const BUTTONS: [JoypadBtn; 8] = [
 #[derive(Deserialize, Debug)]
 #[serde(tag = "op", rename_all = "snake_case")]
 enum Command {
+    CourseAtlas,
+    LinkedLayout { path: Vec<course_probe::LayoutEntrance> },
+    MapRoutes,
+    ScrollRoute { x: i32, y: i32, budget: usize, autoscroll: bool },
+    ProbeCourse {
+        moves: Vec<course_probe::Maneuver>,
+        #[serde(default)]
+        profile: bool,
+        #[serde(default)]
+        trace_simulations: bool,
+        #[serde(default)]
+        share_prefixes: bool,
+        #[serde(default)]
+        summarize_rng: bool,
+        #[serde(default)]
+        endpoints: course_probe::EndpointMode,
+    },
+    ProbeLandings {
+        surfaces: Vec<landing_probe::Surface>,
+        origin: usize,
+        recipes: Vec<landing_probe::Recipe>,
+    },
     Play,
     Pause,
+    TitleWorldFixture {
+        world: u8,
+    },
+    CampaignStartingLives {
+        lives: u8,
+    },
+    GoombaPitFixture {
+        wide: bool,
+    },
+    #[serde(alias = "campaign_map_fixture")]
+    World1MapFixture {
+        x: u8,
+        y: u8,
+        #[serde(default)]
+        x_hi: Option<u8>,
+        bonus: Option<u8>,
+        #[serde(default)]
+        align_camera: bool,
+    },
     Input(Input),
-    Save { slot: String },
-    Load { slot: String },
-    Step { mask: Option<u8>, frames: u16 },
+    Save {
+        slot: String,
+        #[serde(default)]
+        forecast_key: bool,
+    },
+    Load {
+        slot: String,
+    },
+    Step {
+        mask: Option<u8>,
+        frames: u16,
+        watch_shell_brick: Option<u8>,
+        #[serde(default)]
+        trace_simulations: bool,
+        preview: Option<bool>,
+        #[serde(default)]
+        audio: bool,
+    },
     Quit,
 }
 
 struct Host {
+    shell_impact: Option<[u16; 2]>,
+    step_clock: Option<(usize, std::time::Duration)>,
+    endpoints: course_probe::Endpoints,
     deck: ControlDeck,
     restored_pixels: Option<Vec<u8>>,
     frame: u64,
@@ -60,6 +122,7 @@ struct Host {
 
 impl Host {
     fn tick(&mut self) -> Result<Option<u64>, String> {
+        self.endpoints.clear();
         let (mask, decision) = self
             .controller
             .next_frame(|address| self.deck.bus().peek(address));
@@ -69,7 +132,12 @@ impl Host {
         }
         self.restored_pixels = None;
         self.mask = mask;
+        let start = self.step_clock.as_ref().map(|_| Instant::now());
         let _ = self.deck.clock_frame().map_err(|e| e.to_string())?;
+        if let (Some(start), Some((frames, clock))) = (start, self.step_clock.as_mut()) {
+            *clock += start.elapsed();
+            *frames += 1;
+        }
         self.frame += 1;
         Ok(decision)
     }
@@ -94,19 +162,31 @@ impl Host {
         Ok(())
     }
 
-    fn snapshot(&mut self, preview: bool) -> Result<(), String> {
+    fn snapshot(&mut self, preview: bool, audio: bool) -> Result<(), String> {
         let bus = self.deck.bus();
         let read = |start: u16, end: u16| {
             STANDARD.encode((start..end).map(|a| bus.peek(a)).collect::<Vec<_>>())
         };
         let mut msg = json!({"frame": self.frame, "playing":self.playing, "mask":self.mask,
-            "timeline":self.timeline, "ram":read(0,0x800), "cart":read(0x6000,0x8000)});
+            "timeline":self.timeline, "inputActive":self.controller.active(),
+            "ram":read(0,0x800), "cart":read(0x6000,0x8000)});
+        if let Some(point) = self.shell_impact.take() {
+            msg["shell_impact"] = json!(point);
+        }
+        if let Some((frames, clock)) = self.step_clock.take() {
+            msg["step_profile"] = json!({"frames": frames, "clock_ms": clock.as_secs_f64() * 1000.0});
+        }
         if preview {
             let mut bytes = Vec::new();
-            Encoder::new(&mut bytes, 75)
+            Encoder::new(&mut bytes, 95)
                 .encode(self.pixels(), 256, 240, ColorType::Rgba)
                 .map_err(|e| e.to_string())?;
             msg["image"] = STANDARD.encode(bytes).into();
+        }
+        if audio {
+            let pcm: Vec<u8> = self.deck.audio_samples().iter()
+                .flat_map(|sample| sample.to_le_bytes()).collect();
+            msg["pcm"] = STANDARD.encode(pcm).into();
         }
         println!("{msg}");
         Ok(())
@@ -213,7 +293,7 @@ impl Host {
         Ok(())
     }
 
-    fn save(&mut self, slot: &str) -> Result<(), String> {
+    fn save(&mut self, slot: &str, forecast_key: bool) -> Result<(), String> {
         fs::create_dir_all("run").map_err(|e| e.to_string())?;
         let path = format!("run/{slot}.state");
         let tmp = format!("{path}.tmp");
@@ -223,7 +303,20 @@ impl Host {
             .save_state(&mut bytes)
             .map_err(|e| e.to_string())?;
         fs::write(&tmp, bytes).map_err(|e| e.to_string())?;
-        fs::rename(tmp, path).map_err(|e| e.to_string())
+        fs::rename(tmp, path).map_err(|e| e.to_string())?;
+        if forecast_key {
+            // A restore deliberately keeps the playback device's post-mix
+            // filter history. It cannot affect interrupts, game RNG or input.
+            // Compare every serialized console field with just that history
+            // normalized; the saved state and the live audio stay untouched.
+            let mut bus = self.deck.bus().clone();
+            bus.apu.filter_chain = tetanes_core::apu::filter::FilterChain::new(
+                bus.apu.region, bus.apu.sample_rate / bus.apu.speed,
+            );
+            let file = fs::File::create(format!("run/{slot}.key")).map_err(|e| e.to_string())?;
+            tetanes_core::fs::save(file, &bus).map_err(|e| e.to_string())?;
+        }
+        Ok(())
     }
 
     fn command(
@@ -232,11 +325,167 @@ impl Host {
         batch: bool,
         trace: &mut Option<Recorder>,
     ) -> Result<bool, String> {
+        if !matches!(cmd, Command::ProbeCourse { .. } | Command::Save { .. }
+            | Command::ProbeLandings { .. } | Command::CourseAtlas | Command::LinkedLayout { .. }
+            | Command::MapRoutes | Command::ScrollRoute { .. }) {
+            self.endpoints.clear();
+        }
         match cmd {
+            Command::CourseAtlas | Command::LinkedLayout { .. } | Command::MapRoutes | Command::ProbeCourse { .. } | Command::ScrollRoute { .. } => {
+                let reply = match cmd {
+                    Command::CourseAtlas if batch => {
+                        course_probe::atlas(&self.deck).map(|rooms| json!({"rooms":rooms}))
+                    }
+                    Command::LinkedLayout { path } if batch => {
+                        course_probe::linked_layout(&self.deck,&path).map(|rooms| json!({"rooms":rooms}))
+                    }
+                    Command::MapRoutes if batch => {
+                        course_probe::map_routes(&self.deck).map(|routes| json!({"routes":routes}))
+                    }
+                    Command::ScrollRoute { x, y, budget, autoscroll } if batch => {
+                        course_probe::scroll_route(&self.deck, x, y, budget, autoscroll).map(|route| json!({"routes":route}))
+                    }
+                    Command::ProbeCourse { moves, profile, trace_simulations, summarize_rng, endpoints, share_prefixes } if batch => {
+                        let simulations = trace_simulations.then(|| std::sync::Mutex::new(Vec::new()));
+                        let profile = profile || trace_simulations;
+                        let mut timing = profile.then(course_probe::BatchProfile::default);
+                        let start = profile.then(Instant::now);
+                        let previous_skips = course_probe::vblank::scanlines_skipped();
+                        let previous_dots = course_probe::vblank::dots_skipped();
+                        course_probe::run(&self.deck, &moves, summarize_rng, &mut self.endpoints, endpoints, timing.as_mut(), simulations.as_ref(), share_prefixes).map(|forecasts| {
+                            if let (Some(mut t), Some(start)) = (timing, start) {
+                                t.native_ms = start.elapsed().as_secs_f64() * 1000.0;
+                                t.skipped_scanlines = course_probe::vblank::scanlines_skipped() - previous_skips;
+                                t.skipped_ppu_dots = course_probe::vblank::dots_skipped() - previous_dots;
+                                let mut reply = json!({"forecasts": forecasts, "profile": t});
+                                if let Some(rows) = simulations {
+                                    reply["simulations"] = json!(rows.into_inner().unwrap());
+                                }
+                                reply
+                            } else {
+                                json!({"forecasts": forecasts})
+                            }
+                        })
+                    }
+                    _ => Err("course probes require batch mode".into()),
+                };
+                println!("{}", reply.unwrap_or_else(|error| json!({"error":error})));
+            }
+            Command::ProbeLandings {
+                surfaces,
+                origin,
+                recipes,
+            } => {
+                if batch {
+                    match landing_probe::check(&self.deck, &surfaces, origin, &recipes) {
+                        Ok(landings) => println!("{}", json!({"landings":landings})),
+                        Err(e) => println!("{}", json!({"error":e})),
+                    }
+                } else {
+                    println!("{}", json!({"error":"landing probes require batch mode"}))
+                }
+            }
             Command::Play => self.change(Change::Play, trace)?,
             Command::Pause => self.change(Change::Pause, trace)?,
+            Command::GoombaPitFixture { wide } => {
+                // Controlled offline collision fixture at the small-Mario 1-1 entrance.
+                // Replace only entrance metatiles. Both live play and forecasts after
+                // setup use the retail engine and ordinary controller inputs.
+                let bus = self.deck.bus_mut();
+                if batch
+                    && trace.is_none()
+                    && bus.peek(0x70a) == 1
+                    && bus.peek(0x90) == 24
+                    && bus.peek(0x75) == 0
+                    && bus.peek(0x675) == 114
+                    && bus.peek(0x665) == 2
+                    && bus.peek(0x797a) == 64
+                    && bus.peek(0x727) == 0
+                {
+                    let first_col = if wide { 3 } else { 7 };
+                    let end_col = if wide { 13 } else { 9 };
+                    for col in first_col..end_col {
+                        for row in 0..27 {
+                            assert!(bus.poke(0x6000 + row * 16 + col, 0x80));
+                        }
+                    }
+                } else {
+                    println!(
+                        "{}",
+                        json!({"error":"pit fixture requires an unrecorded 1-1 entrance"})
+                    );
+                }
+            }
+            Command::TitleWorldFixture { world } => {
+                // After the title fanfare and before Map_Init, use the same
+                // world selector as the retail title menu without enabling debug powers.
+                let bus = self.deck.bus_mut();
+                if batch && trace.is_none() && (1..=8).contains(&world)
+                    && bus.peek(0x100) == 0x20 && bus.peek(0xde) == 4
+                {
+                    bus.wram[0x727] = world - 1;
+                } else {
+                    println!("{}", json!({"error":"fixture requires the pre-map title state and world 1..8"}));
+                }
+            }
+            Command::CampaignStartingLives { lives } => {
+                let bus = self.deck.bus_mut();
+                if batch && trace.is_none() && (1..=99).contains(&lives)
+                    && bus.peek(0x727) < 8 && bus.peek(0x70a) == 0
+                    && bus.peek(0x729) == 13 && bus.peek(0x7b) == 0
+                {
+                    bus.wram[0x736] = lives;
+                } else {
+                    println!("{}", json!({"error":"starting lives requires an idle world map and 1..99 lives"}));
+                }
+            }
+            Command::World1MapFixture { x, y, x_hi, bonus, align_camera } => {
+                let bus = self.deck.bus_mut();
+                if batch
+                    && trace.is_none()
+                    && bus.peek(0x727) <= 7
+                    && bus.peek(0x70a) == 0
+                    && bus.peek(0x729) == 13
+                    && bus.peek(0x7b) == 0
+                    && x % 16 == 0
+                    && y % 16 == 0
+                    && (!align_camera || x_hi.is_some_and(|hi| hi < 4))
+                    && bonus.is_none_or(|kind| (9..=11).contains(&kind)
+                        && (3..=7).contains(&bus.peek(0x7f17))
+                        && bus.peek(0x7efb) == x && bus.peek(0x7eed) == y
+                        && Some(bus.peek(0x7f09)) == x_hi)
+                {
+                    // Position Mario on a real map square before pressing A. The
+                    // recorded trial loads the resulting state through a normal load.
+                    if let Some(hi) = x_hi {
+                        bus.wram[0x77] = hi;
+                        if align_camera {
+                            // MapObjects_UpdateDrawEnter only checks objects on
+                            // the visible page. Align the camera before game input.
+                            let col = hi.saturating_mul(16).saturating_add(x / 16);
+                            let left = col.saturating_sub(4) & !7;
+                            bus.wram[0x12] = left / 16;
+                            bus.wram[0xfd] = left.wrapping_mul(16);
+                            bus.wram[0x24] = left;
+                            bus.wram[0x23] = left.saturating_add(17);
+                        }
+                    }
+                    bus.wram[0x79] = x;
+                    bus.wram[0x75] = y;
+                    if let Some(kind) = bonus {
+                        // Isolate the shared bonus room, independently of its unlock condition.
+                        bus.poke(0x7f17, kind);
+                    }
+                } else {
+                    println!(
+                        "{}",
+                        json!({"error":"fixture requires an idle, unrecorded world map and valid map location"})
+                    );
+                }
+            }
             Command::Input(input) => self.change(Change::Input(input), trace)?,
-            Command::Step { mask, frames } if batch => {
+            Command::Step { mask, frames, trace_simulations, watch_shell_brick, .. } if batch => {
+                self.step_clock = trace_simulations.then_some((0, std::time::Duration::ZERO));
                 if frames > 0
                     && let Some(mask) = mask
                 {
@@ -244,17 +493,22 @@ impl Host {
                 }
                 if mask.is_some() || self.playing {
                     for _ in 0..frames {
+                        let contact = watch_shell_brick.and_then(|slot| course_probe::ShellBricks::before(&self.deck, slot));
                         self.advance(trace)?;
+                        if let Some(point) = contact.and_then(|c| c.impact(&self.deck)) {
+                            self.shell_impact = Some(point);
+                            break;
+                        }
                     }
                 }
             }
             Command::Step { .. } => println!("{}", json!({"error":"step requires batch mode"})),
-            Command::Save { slot } | Command::Load { slot }
+            Command::Save { slot, .. } | Command::Load { slot }
                 if !["practice", "world1"].contains(&slot.as_str()) =>
             {
                 println!("{}", json!({"error":"unknown save slot"}));
             }
-            Command::Save { slot } => match self.save(&slot) {
+            Command::Save { slot, forecast_key } => match self.save(&slot, forecast_key) {
                 Ok(()) => println!("{}", json!({"event":"saved","slot":slot})),
                 Err(error) => println!("{}", json!({"error":error})),
             },
@@ -311,10 +565,37 @@ fn main() -> Result<(), String> {
     }
     let batch = args.iter().any(|a| a == "--batch");
     let every_frame = args.iter().any(|a| a == "--snapshot-every-frame");
-    let windowed = !batch && !args.iter().any(|a| a == "--headless");
-    let mut deck = ControlDeck::with_config(Config::default().with_ram_state(RamState::AllZeros));
+    let frame_arg = |flag: &str| -> Result<Option<u64>, String> {
+        trace_path(flag)?
+            .map(|p| {
+                p.to_string_lossy()
+                    .parse::<u64>()
+                    .map_err(|_| format!("{flag} requires a nonnegative frame"))
+            })
+            .transpose()
+    };
+    let watch_from = frame_arg("--watch-from")?;
+    let capture_from = frame_arg("--capture-from")?;
+    let capture_dir = trace_path("--capture-dir")?;
+    if capture_dir.is_some() != capture_from.is_some()
+        || ((capture_from.is_some() || watch_from.is_some()) && replay.is_none())
+    {
+        return Err(
+            "Use --replay with --watch-from FRAME or --capture-from FRAME --capture-dir DIR".into(),
+        );
+    }
+    let windowed = watch_from.is_some()
+        || (replay.is_none() && !batch && !args.iter().any(|a| a == "--headless"));
+    let mut deck = ControlDeck::with_config(
+        Config::default()
+            .with_ram_state(RamState::AllZeros)
+            .with_filter(VideoFilter::Pixellate),
+    );
     deck.load_rom_path(rom).map_err(|e| e.to_string())?;
     let mut host = Host {
+        step_clock: None,
+        shell_impact: None,
+        endpoints: course_probe::Endpoints::default(),
         deck,
         restored_pixels: None,
         frame: 0,
@@ -323,9 +604,8 @@ fn main() -> Result<(), String> {
         controller: Controller::default(),
         timeline: 0,
     };
-    if let Some(path) = replay {
-        let through = args
-            .iter()
+    let through = if replay.is_some() {
+        args.iter()
             .position(|arg| arg == "--through")
             .map(|i| {
                 let (timeline, frame) = args
@@ -337,9 +617,10 @@ fn main() -> Result<(), String> {
                     frame.parse::<u64>().map_err(|e| e.to_string())?,
                 ))
             })
-            .transpose()?;
-        return trace::replay(path, Path::new(rom), &mut host, through);
-    }
+            .transpose()?
+    } else {
+        None
+    };
     let sdl = if windowed { Some(sdl2::init()?) } else { None };
     let mut canvas = if let Some(sys) = &sdl {
         let window = sys
@@ -373,6 +654,57 @@ fn main() -> Result<(), String> {
     };
     let sample_rate = audio.as_ref().map_or(44100.0, |q| q.spec().freq as f32);
     host.deck.set_sample_rate(sample_rate);
+    let period = Duration::from_secs_f64(1.0 / 60.0988);
+    if let Some(path) = replay {
+        let mut capture = capture_dir
+            .map(|dir| -> Result<_, String> {
+                let file = |name| {
+                    fs::File::create_new(dir.join(name))
+                        .map(BufWriter::new)
+                        .map_err(|e| e.to_string())
+                };
+                Ok((file("frames.rgba")?, file("audio.f32le")?))
+            })
+            .transpose()?;
+        let mut next_presentation = None;
+        trace::replay(path, Path::new(rom), &mut host, through, |host| {
+            if capture_from.is_some_and(|n| host.frame > n)
+                && let Some((video, sound)) = &mut capture
+            {
+                video.write_all(host.pixels()).map_err(|e| e.to_string())?;
+                for sample in host.deck.audio_samples() {
+                    sound
+                        .write_all(&sample.to_le_bytes())
+                        .map_err(|e| e.to_string())?;
+                }
+            }
+            if watch_from.is_some_and(|n| host.frame > n) {
+                let deadline = next_presentation.get_or_insert_with(Instant::now);
+                thread::sleep(deadline.saturating_duration_since(Instant::now()));
+                *deadline += period;
+                if events
+                    .as_mut()
+                    .is_some_and(|e| e.poll_iter().any(|e| matches!(e, Event::Quit { .. })))
+                {
+                    return Err("Playback closed".into());
+                }
+                if let (Some(c), Some(t)) = (&mut canvas, &mut texture) {
+                    host.present(c, t)?;
+                }
+                if let Some(q) = &audio {
+                    q.queue_audio(host.deck.audio_samples())?;
+                }
+            }
+            Ok(())
+        })?;
+        if let Some((mut video, mut sound)) = capture {
+            video
+                .flush()
+                .and_then(|_| sound.flush())
+                .map_err(|e| e.to_string())?;
+        }
+        return Ok(());
+    }
     let mut trace = record
         .map(|path| Recorder::create(path, Path::new(rom), sample_rate, host.playing))
         .transpose()?;
@@ -387,9 +719,8 @@ fn main() -> Result<(), String> {
         }
         let _ = tx.send(Command::Quit);
     });
-    let period = Duration::from_secs_f64(1.0 / 60.0988);
     let mut deadline = Instant::now();
-    host.snapshot(true)?;
+    host.snapshot(true, false)?;
     'session: loop {
         let commands: Vec<_> = if batch {
             vec![rx.recv().map_err(|e| e.to_string())?]
@@ -397,7 +728,24 @@ fn main() -> Result<(), String> {
             rx.try_iter().collect()
         };
         for cmd in commands {
-            let refresh = !matches!(cmd, Command::Input(_));
+            let refresh = !matches!(
+                cmd,
+                Command::Input(_)
+                    | Command::ProbeLandings { .. }
+                    | Command::ProbeCourse { .. }
+                    | Command::CourseAtlas
+                    | Command::LinkedLayout { .. }
+                    | Command::MapRoutes
+                    | Command::ScrollRoute { .. }
+            );
+            let preview = !matches!(
+                cmd,
+                Command::Step {
+                    preview: Some(false),
+                    ..
+                }
+            );
+            let audio = matches!(cmd, Command::Step { audio: true, frames: 1, .. });
             if !host.command(cmd, batch, &mut trace)? {
                 break 'session;
             }
@@ -405,7 +753,7 @@ fn main() -> Result<(), String> {
                 if let (Some(c), Some(t)) = (&mut canvas, &mut texture) {
                     host.present(c, t)?;
                 }
-                host.snapshot(true)?;
+                host.snapshot(preview, audio)?;
             }
         }
         if batch {
@@ -428,7 +776,7 @@ fn main() -> Result<(), String> {
                 q.queue_audio(host.deck.audio_samples())?;
             }
             if every_frame || host.frame.is_multiple_of(3) {
-                host.snapshot(host.frame.is_multiple_of(6))?;
+                host.snapshot(host.frame.is_multiple_of(6), false)?;
             }
         }
         deadline += period;

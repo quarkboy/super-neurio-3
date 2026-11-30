@@ -2,7 +2,7 @@ import http from "node:http";
 import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
 import { readFileSync, existsSync } from "node:fs";
-import { decisionOptions, selectMove, validateMove } from "./policy.ts";
+import { decisionOptions, liveDecisionTiming, previousMoveResult, selectMove, validateMove, waitsForMove } from "./policy.ts";
 import { DecisionTrace } from "./decision-trace.ts";
 import {
   observe,
@@ -42,6 +42,8 @@ const ui = {
 let trace: DecisionTrace | undefined,
   orderId = 0;
 let decisionId = 0,
+  lastDelayFrames = null,
+  previous = null,
   applied = null;
 let child,
   pending,
@@ -74,6 +76,8 @@ function command(op, data = {}) {
 function clearInputs(reason) {
   trace?.event("invalidate", ui, { orderId, reason });
   epoch++;
+  lastDelayFrames = null;
+  previous = null;
   applied = null;
   pending?.abort(reason);
   pending = null;
@@ -187,6 +191,9 @@ function start() {
       trace?.event("applied", pkt, { id: pkt.id });
       if (applied?.id === pkt.id) {
         ui.latency = Math.round(performance.now() - applied.at);
+        lastDelayFrames = pkt.frame - applied.frame;
+        previous = { choice: applied.choice, timeline: pkt.timeline, frame: ui.frame,
+          state: ui.frame === pkt.frame - 1 ? ui.state : null };
         applied = null;
       }
       return;
@@ -201,9 +208,16 @@ function start() {
       return;
     }
     if (loading) return;
+    if (!applied && pkt.inputActive === false) lockFrame = 0;
     const prev = loading ? null : ui.state,
       state = observe(pkt),
       result = outcome(prev, state);
+    // Live snapshots can be several frames apart. Never attribute movement
+    // before the first applied input to the new choice.
+    if (previous && !previous.state && previous.timeline === pkt.timeline) {
+      previous.frame = pkt.frame;
+      previous.state = state;
+    }
     if (pkt.image) {
       jpeg = Buffer.from(pkt.image, "base64");
       frameEdges = gapOnFrame(pkt, state);
@@ -275,7 +289,7 @@ function start() {
         ((state.clearedPanel === "1-1" &&
           awaitingGoalPanel(ui.order, origin)) ||
           (result.includes("stomped") &&
-            /^(stomp|squash) (it|the goomba|that goomba)[.!]?$/i.test(
+            /^(stomp(?: on)?|squash) (it|the goomba|that goomba)[.!]?$/i.test(
               ui.order,
             )) ||
           (result.includes("collected a coin") &&
@@ -301,6 +315,7 @@ async function decide() {
   if (
     !ui.order ||
     pending ||
+    applied ||
     loading ||
     ui.status !== "Playing" ||
     ui.manual ||
@@ -323,6 +338,10 @@ async function decide() {
     current: state,
     last_event: ui.event,
     previous_move: ui.move,
+    ...(policy === "jev" ? {
+      timing: liveDecisionTiming(ui.cadence, lastDelayFrames),
+      previous_move_result: previousMoveResult(previous, state, frame, timeline),
+    } : {}),
     buttons: ui.mask,
     frame,
   };
@@ -362,14 +381,14 @@ async function decide() {
       elapsedMs: Math.round(performance.now() - issued),
     });
     if (rev !== epoch) return discard(abort.signal.reason ?? "superseded");
-    const valid = validateMove(observation, timeline, ui, choice);
+    const valid = validateMove(observation, timeline, ui, choice, policy);
     if (valid.reason) return discard(valid.reason);
     if (choice === "complete") {
       endOrder("Order completed. " + ui.scene);
       return;
     }
     const steps = valid.steps;
-    applied = { id, at };
+    applied = { id, at, frame, choice };
     journal?.event("dispatch", ui, {
       id,
       orderId: issuedOrder,
@@ -379,7 +398,7 @@ async function decide() {
     });
     command("input", { steps, until: frame + 30, decision: id, timeline });
     ui.move = choice;
-    if (choice.startsWith("jump") || choice === "stomp_right")
+    if (waitsForMove(choice))
       lockFrame = ui.frame + steps.reduce((n, h) => n + h.frames, 0);
   } catch (e) {
     if (rev !== epoch) {

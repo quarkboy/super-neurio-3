@@ -1,0 +1,132 @@
+--- a/tetanes-core/src/ppu.rs
++++ b/tetanes-core/src/ppu.rs
+@@ -121,6 +121,13 @@
+ pub struct Ppu {
+     /// Master clock synced to Cpu master clock.
+     pub master_clock: u32,
++    /// First master tick that requires the prediction PPU to catch up. Zero
++    /// selects ordinary synchronization. Only the quiet visible span can defer.
++    #[serde(skip)]
++    pub(crate) prediction_sync_at: u32,
++    /// Batch CPU-side synchronization within prediction-clock quiet spans.
++    #[serde(skip)]
++    pub prediction_defer_sync: bool,
+     /// (0, 340) cycles per scanline.
+     pub cycle: u16,
+     /// (0, 261) NTSC or (0, 311) PAL/Dendy scanlines per frame.
+@@ -484,6 +491,8 @@
+     pub fn new(region: NesRegion) -> Self {
+         let mut ppu = Self {
+             master_clock: 0,
++            prediction_sync_at: 0,
++            prediction_defer_sync: false,
+             clock_divider: 0,
+             cycle: 0,
+             scanline: 0,
+@@ -1424,6 +1433,7 @@
+     /// Resets the PPU. A soft reset leaves VRAM and palette RAM alone, as the console does.
+     pub fn reset(&mut self, kind: ResetKind) {
+         self.master_clock = 0;
++        self.prediction_sync_at = 0;
+         self.cycle = 0;
+         self.scanline = 0;
+         self.is_visible_scanline = true;
+@@ -1900,6 +1910,7 @@
+     // hblank clock the mapper from the actual selected pattern tables.
+     fn clock_prediction_to(&mut self, clock: u32) {
+         const DIVIDER: u32 = 4;
++        self.ppu.prediction_sync_at = 0;
+         while self.ppu.master_clock + DIVIDER <= clock {
+             let p = &mut self.ppu;
+             let dot = p.cycle;
+@@ -1919,6 +1930,9 @@
+                 p.cycle = end;
+                 p.master_clock += u32::from(dots) * DIVIDER;
+                 p.prediction_skipped_dots += u64::from(dots);
++                if p.prediction_defer_sync && end < 256 {
++                    p.prediction_sync_at = p.master_clock + u32::from(256 - end) * DIVIDER;
++                }
+                 if p.mask_rendering_enabled {
+                     // BG on pattern table zero keeps A12 low throughout the
+                     // skipped fetches. Horizontal scroll advances every tile.
+--- a/tetanes-core/src/bus.rs
++++ b/tetanes-core/src/bus.rs
+@@ -430,6 +430,9 @@
+             0x2008..=0x3FFF => addr & 0x2007,
+             _ => addr,
+         };
++        if matches!(addr, 0x2000..=0x2007 | 0x4016..=0x4017) {
++            self.flush_prediction_ppu();
++        }
+         self.open_bus = match addr {
+             0x0000..=0x07FF => self.patches.read(addr, self.wram[usize::from(addr)]),
+             0x4100..=0xFFFF => {
+@@ -493,6 +496,9 @@
+             0x2008..=0x3FFF => addr & 0x2007,
+             _ => addr,
+         };
++        if matches!(addr, 0x2000..=0x2007 | 0x8000..=0xffff) {
++            self.flush_prediction_ppu();
++        }
+         match addr {
+             0x0000..=0x07FF => self.wram[usize::from(addr)] = val,
+             0x4100..=0xFFFF => {
+--- a/tetanes-core/src/cpu.rs
++++ b/tetanes-core/src/cpu.rs
+@@ -733,7 +733,7 @@
+     pub(crate) fn start_cycle(&mut self, increment: u8) {
+         self.cpu.master_clock = self.cpu.master_clock.wrapping_add(u32::from(increment));
+         self.cpu.cycle = self.cpu.cycle.wrapping_add(1);
+-        self.ppu_clock_to(self.cpu.master_clock - Cpu::PPU_OFFSET);
++        self.clock_ppu_if_due();
+         self.cpu_clock();
+     }
+ 
+@@ -741,9 +741,27 @@
+     #[inline(always)]
+     pub(crate) fn end_cycle(&mut self, increment: u8) {
+         self.cpu.master_clock = self.cpu.master_clock.wrapping_add(u32::from(increment));
+-        self.ppu_clock_to(self.cpu.master_clock - Cpu::PPU_OFFSET);
++        self.clock_ppu_if_due();
+ 
+         self.handle_interrupts();
++    }
++
++    #[inline(always)]
++    fn clock_ppu_if_due(&mut self) {
++        let target = self.cpu.master_clock - Cpu::PPU_OFFSET;
++        if target >= self.ppu.prediction_sync_at {
++            self.ppu_clock_to(target);
++        }
++    }
++
++    // Catch up under the old register/mapper state before anything can observe
++    // or change it. A fresh eligibility check follows the access.
++    #[inline]
++    pub(crate) fn flush_prediction_ppu(&mut self) {
++        if self.ppu.prediction_sync_at != 0 {
++            self.ppu_clock_to(self.cpu.master_clock.saturating_sub(Cpu::PPU_OFFSET));
++            self.ppu.prediction_sync_at = 0;
++        }
+     }
+ 
+     /// Start a direct-memory access (DMA) cycle.
+@@ -1257,6 +1275,7 @@
+         self.ppu_clock_to(self.cpu.master_clock);
+         self.cpu.master_clock = self.cpu.master_clock.saturating_sub(self.ppu.master_clock);
+         self.ppu.master_clock = 0;
++        self.ppu.prediction_sync_at = 0;
+         self.apu.clock_sync();
+     }
+ 
+--- a/tetanes-core/src/control_deck.rs
++++ b/tetanes-core/src/control_deck.rs
+@@ -1400,6 +1400,8 @@
+                 // wound up before the caller is told anything.
+                 if frame != self.frame_number() {
+                     self.bus.clock_sync();
++                } else {
++                    self.bus.flush_prediction_ppu();
+                 }
+                 return Ok(true);
+             }

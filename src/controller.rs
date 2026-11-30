@@ -5,15 +5,16 @@ use std::collections::VecDeque;
 pub struct Hold {
     pub mask: u8,
     pub frames: u16,
-    pub gate: Option<PositionGate>,
+    pub gate: Option<Gate>,
 }
 
-// A gate advances to the next hold when the 16-bit position reaches the threshold.
+// Gates advance the sequence on a position threshold or a matching state byte.
 #[derive(Debug, Clone, Deserialize, Serialize)]
-pub struct PositionGate {
-    lo: u16,
-    hi: u16,
-    at: u16,
+#[serde(untagged)]
+pub enum Gate {
+    Position { lo: u16, hi: u16, at: u16 },
+    PositionBelow { lo: u16, hi: u16, at_most: u16 },
+    Byte { address: u16, equals: u8 },
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -55,6 +56,10 @@ impl Controller {
         self.decision
     }
 
+    pub fn active(&self) -> bool {
+        !self.steps.is_empty()
+    }
+
     pub fn clear(&mut self) {
         self.steps.clear();
         self.decision = None;
@@ -62,8 +67,14 @@ impl Controller {
 
     pub fn next_frame(&mut self, peek: impl Fn(u16) -> u8) -> (u8, Option<u64>) {
         if let Some(gate) = self.steps.front().and_then(|step| step.gate.as_ref()) {
-            let position = u16::from_le_bytes([peek(gate.lo), peek(gate.hi)]);
-            if position >= gate.at {
+            let ready = match *gate {
+                Gate::Position { lo, hi, at } => u16::from_le_bytes([peek(lo), peek(hi)]) >= at,
+                Gate::PositionBelow { lo, hi, at_most } => {
+                    u16::from_le_bytes([peek(lo), peek(hi)]) <= at_most
+                }
+                Gate::Byte { address, equals } => peek(address) == equals,
+            };
+            if ready {
                 self.steps.pop_front();
             }
         }

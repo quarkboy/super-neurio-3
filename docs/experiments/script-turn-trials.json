@@ -1,0 +1,386 @@
+[
+  {
+    "encounter": "goomba",
+    "variant": "A",
+    "cadence": "variable",
+    "format": "map",
+    "turns": [
+      {
+        "source": "hold(\"RIGHT+B\", 52)",
+        "reason": "Approach and measure the remaining distance before jumping."
+      },
+      {
+        "source": "hold(\"RIGHT+B\", 5)\nhold(\"RIGHT+B+A\", 5)\nhold(\"RIGHT+B\", 72)",
+        "reason": "At a closing speed of 3 px/frame, use a short jump in five frames to descend into the Goomba."
+      }
+    ],
+    "expected": {
+      "start": "a30a7551139ef41396399886dc9c549cd989c4fee017c2e2470ee26f6d713338",
+      "endpoints": [
+        "d3659615311b6f40d4321faa5217cfddf63b654677ee1f87fd642835376b7cb7",
+        "f12de8b7f5db061814f175c52fdc352812c065b3ca769028c29fc6dce4362c15"
+      ]
+    },
+    "observed": {
+      "wallMs": 42517,
+      "firstAttempt": true,
+      "rewinds": 0,
+      "rewoundFrames": 0,
+      "gameplaySubmissions": 2,
+      "syntaxRetries": 0,
+      "winningFrames": 103
+    }
+  },
+  {
+    "encounter": "goomba",
+    "variant": "B",
+    "cadence": "fixed60",
+    "format": "map",
+    "turns": [
+      {
+        "source": "hold(\"RIGHT+B\", 22)\nhold(\"RIGHT+B+A\", 4)\nhold(\"RIGHT+B\", 34)",
+        "reason": "Accelerate first, then tap jump to meet the moving Goomba on descent."
+      },
+      {
+        "source": "hold(\"RIGHT+B\", 60)",
+        "reason": "The stomp registered. Continue forward through landing."
+      }
+    ],
+    "expected": {
+      "start": "e113b56098e76bfe8635b49c71c494f5516edb910dcadec70ec9f9978c9b0acb",
+      "endpoints": [
+        "df27ce644131190afa4b9a55c94069fdb2eac39828887a23f6e66a7a57fd399e",
+        "9b0c258f1d6fa6f02a72fdde99dcc6c9604ba72e6eecbef95973ff1770bc2929"
+      ]
+    },
+    "observed": {
+      "wallMs": 10515,
+      "firstAttempt": true,
+      "rewinds": 0,
+      "rewoundFrames": 0,
+      "gameplaySubmissions": 2,
+      "syntaxRetries": 0,
+      "winningFrames": 70
+    }
+  },
+  {
+    "encounter": "pipe",
+    "variant": "A",
+    "cadence": "fixed60",
+    "format": "map",
+    "turns": [
+      {
+        "source": "wait(60)",
+        "reason": "The plant projects above the lip. Wait at the wall and inspect its cycle."
+      },
+      {
+        "source": "wait(60)",
+        "reason": "Still fully exposed. Wait through the next interval."
+      },
+      {
+        "source": "hold(\"RIGHT+A\", 32)\nhold(\"RIGHT\", 20)\nhold(\"LEFT\", 8)",
+        "reason": "Walk over the retracted plant, then brake between the pipe edge at +37 and the next platform at +53."
+      },
+      {
+        "source": "wait(60)",
+        "reason": "Already below the one-way top and beyond the lip. Release controls to drop onto the floor."
+      }
+    ],
+    "expected": {
+      "start": "18aa237a052fa279c250330642f243a522178ea523ca3b9245d9dd663a8ddf4b",
+      "endpoints": [
+        "180f6b1b919f23fb6d84b8c5beeb4b1580d2f75c83450192db057d65342d3e77",
+        "2634f5a90e3c9b953c4eb46d68082b3d42c550b4654ba19f3d3e997ba7503e78",
+        "fd40bc21c11e0e8ac2277b5808a4939444b086da1a3f6a7d3e2afa1f23e54dd8",
+        "e8c269f8b4afa5c7768b22bb6209688aa493a2ecba0fb4cfb480bfb36027cc49"
+      ]
+    },
+    "observed": {
+      "wallMs": 24043,
+      "firstAttempt": true,
+      "rewinds": 0,
+      "rewoundFrames": 0,
+      "gameplaySubmissions": 4,
+      "syntaxRetries": 0,
+      "winningFrames": 192
+    }
+  },
+  {
+    "encounter": "pipe",
+    "variant": "B",
+    "cadence": "variable",
+    "format": "map",
+    "turns": [
+      {
+        "source": "wait(92)",
+        "reason": "Wait for the exposed plant to lower, then inspect before launch."
+      },
+      {
+        "source": "hold(\"RIGHT+A\", 32)\nhold(\"RIGHT\", 20)\nhold(\"LEFT\", 9)\nwait(48)",
+        "reason": "Cross at walking speed and brake on the far side so the landing is at base-floor elevation."
+      }
+    ],
+    "expected": {
+      "start": "bcff6d6c40fc60ea4e91c37ed895f0eb01fde2db0a1d369819f8dc1ed1a43e11",
+      "endpoints": [
+        "65758dc16900aa001421745b0ba7cc322ebfe4a85a685c1fb4c73abe8c2ad86e",
+        "5481a74c4ef348faf209ac1a51a68e079826a853a358fe79597da16fc4943482"
+      ]
+    },
+    "observed": {
+      "wallMs": 12212,
+      "firstAttempt": true,
+      "rewinds": 0,
+      "rewoundFrames": 0,
+      "gameplaySubmissions": 2,
+      "syntaxRetries": 0,
+      "winningFrames": 167
+    }
+  },
+  {
+    "encounter": "gap",
+    "variant": "A",
+    "cadence": "variable",
+    "format": "map",
+    "turns": [
+      {
+        "source": "hold(\"RIGHT+B\", 11)\nhold(\"RIGHT+B+A\", 27)\nhold(\"RIGHT+B\", 58)",
+        "reason": "Use approximately 28 px of the 49 px approach, then hold jump long enough to reach the lower far bank."
+      }
+    ],
+    "expected": {
+      "start": "4fc3417229de2ae78c3d7effb50db94666c7931d60914c6ee9f7f40096c52806",
+      "endpoints": [
+        "cf123538ceadbdb2f5cd2ac9388858a278edde92a4420747b757b4acd7d9e2d4"
+      ]
+    },
+    "observed": {
+      "wallMs": 5957,
+      "firstAttempt": true,
+      "rewinds": 0,
+      "rewoundFrames": 0,
+      "gameplaySubmissions": 1,
+      "syntaxRetries": 0,
+      "winningFrames": 77
+    }
+  },
+  {
+    "encounter": "gap",
+    "variant": "B",
+    "cadence": "fixed60",
+    "format": "map",
+    "turns": [
+      {
+        "source": "hold(\"RIGHT+B\", 11)\nhold(\"RIGHT+B+A\", 25)\nhold(\"RIGHT+B\", 24)",
+        "reason": "Accelerate from the slower approach and launch while the near bank still supports Mario."
+      },
+      {
+        "source": "hold(\"RIGHT+B\", 60)",
+        "reason": "Past both banks horizontally. Carry the current speed through landing."
+      }
+    ],
+    "expected": {
+      "start": "3f5245c378f2180cfd85ea21b36d63e7bb8663e49a76b3fe6d97f7099a0c7a54",
+      "endpoints": [
+        "713896087c70a4719f34c7db5e74b665bfb964ff6ea886357d171478481e856c",
+        "d4e2a225ddcb17c09c5592b67fe9aaa7c95d403dcb6ed0a546fbd6999a70401f"
+      ]
+    },
+    "observed": {
+      "wallMs": 12225,
+      "firstAttempt": true,
+      "rewinds": 0,
+      "rewoundFrames": 0,
+      "gameplaySubmissions": 2,
+      "syntaxRetries": 0,
+      "winningFrames": 74
+    }
+  },
+  {
+    "encounter": "goomba",
+    "variant": "A",
+    "cadence": "fixed60",
+    "format": "map",
+    "turns": [
+      {
+        "source": "hold(\"RIGHT+B\", 56)\nhold(\"RIGHT+B+A\", 4)",
+        "reason": "Use the end of this turn for takeoff, aiming for the same descent window as the variable trial."
+      },
+      {
+        "source": "hold(\"RIGHT+B+A\", 2)\nhold(\"RIGHT+B\", 58)",
+        "reason": "Keep A two more frames, then release before landing on the enemy."
+      }
+    ],
+    "expected": {
+      "start": "a30a7551139ef41396399886dc9c549cd989c4fee017c2e2470ee26f6d713338",
+      "endpoints": [
+        "43d61de183cce0c7dd6aee0021bd17dfb427d42b0c11fe336a0c3a739666eb4e",
+        "bc30b066164e0cf6d0e5b4bd9cfb4320474b46f8de7761664bb07b9948b89382"
+      ]
+    },
+    "observed": {
+      "wallMs": 12236,
+      "firstAttempt": true,
+      "rewinds": 0,
+      "rewoundFrames": 0,
+      "gameplaySubmissions": 2,
+      "syntaxRetries": 0,
+      "winningFrames": 116
+    }
+  },
+  {
+    "encounter": "goomba",
+    "variant": "B",
+    "cadence": "variable",
+    "format": "map",
+    "turns": [
+      {
+        "source": "hold(\"RIGHT+B\", 22)\nhold(\"RIGHT+B+A\", 4)\nhold(\"RIGHT+B\", 67)",
+        "reason": "Use the same approach and tap as the fixed trial, and allow its landing to finish within this submission."
+      }
+    ],
+    "expected": {
+      "start": "e113b56098e76bfe8635b49c71c494f5516edb910dcadec70ec9f9978c9b0acb",
+      "endpoints": [
+        "9b0c258f1d6fa6f02a72fdde99dcc6c9604ba72e6eecbef95973ff1770bc2929"
+      ]
+    },
+    "observed": {
+      "wallMs": 5512,
+      "firstAttempt": true,
+      "rewinds": 0,
+      "rewoundFrames": 0,
+      "gameplaySubmissions": 1,
+      "syntaxRetries": 0,
+      "winningFrames": 70
+    }
+  },
+  {
+    "encounter": "pipe",
+    "variant": "A",
+    "cadence": "variable",
+    "format": "map",
+    "turns": [
+      {
+        "source": "wait(110)",
+        "reason": "Check once late in the plant cycle before committing to the crossing."
+      },
+      {
+        "source": "hold(\"RIGHT+A\", 32)\nhold(\"RIGHT\", 20)\nhold(\"LEFT\", 8)\nwait(36)",
+        "reason": "With the plant retracted, bracket the narrow opening and let the fall complete."
+      }
+    ],
+    "expected": {
+      "start": "18aa237a052fa279c250330642f243a522178ea523ca3b9245d9dd663a8ddf4b",
+      "endpoints": [
+        "05b14813c09d31fc820256b982c492d44e9e4b51b1c2953090b23bb102d914c2",
+        "bbef619910bcd06cec9f69353a30099ac15915c4890f22c184c12d9969fe9bc8"
+      ]
+    },
+    "observed": {
+      "wallMs": 13159,
+      "firstAttempt": true,
+      "rewinds": 0,
+      "rewoundFrames": 0,
+      "gameplaySubmissions": 2,
+      "syntaxRetries": 0,
+      "winningFrames": 183
+    }
+  },
+  {
+    "encounter": "pipe",
+    "variant": "B",
+    "cadence": "fixed60",
+    "format": "map",
+    "turns": [
+      {
+        "source": "wait(60)",
+        "reason": "Inspect the plant after one fixed interval."
+      },
+      {
+        "source": "wait(24)\nhold(\"RIGHT+A\", 32)\nhold(\"RIGHT\", 4)",
+        "reason": "Plant has sunk 20 px in the interval. Give it another 24 frames before starting the walking jump."
+      },
+      {
+        "source": "hold(\"RIGHT\", 16)\nhold(\"LEFT\", 9)\nwait(35)",
+        "reason": "Advance the remaining distance across the lip and brake before the adjacent platform."
+      }
+    ],
+    "expected": {
+      "start": "bcff6d6c40fc60ea4e91c37ed895f0eb01fde2db0a1d369819f8dc1ed1a43e11",
+      "endpoints": [
+        "2183a5ef87f3bc428c064ed9b7a2fdabc41a6aa863894d411551c24c3d0c20f7",
+        "f71437bfc43610bdc10b9272907f09ab8c6f647e62997e1083b9a060ad06c2dd",
+        "634837b9dda741297a60ca9a8b14cd29da3c2af2a3e3df370b6b7fe010c4bcb4"
+      ]
+    },
+    "observed": {
+      "wallMs": 17288,
+      "firstAttempt": true,
+      "rewinds": 0,
+      "rewoundFrames": 0,
+      "gameplaySubmissions": 3,
+      "syntaxRetries": 0,
+      "winningFrames": 159
+    }
+  },
+  {
+    "encounter": "gap",
+    "variant": "A",
+    "cadence": "fixed60",
+    "format": "map",
+    "turns": [
+      {
+        "source": "hold(\"RIGHT+B\", 11)\nhold(\"RIGHT+B+A\", 27)\nhold(\"RIGHT+B\", 22)",
+        "reason": "Use the same approach and jump as the variable run up to the 60-frame boundary."
+      },
+      {
+        "source": "hold(\"RIGHT+B\", 60)",
+        "reason": "Keep moving until the far-bank landing."
+      }
+    ],
+    "expected": {
+      "start": "4fc3417229de2ae78c3d7effb50db94666c7931d60914c6ee9f7f40096c52806",
+      "endpoints": [
+        "822856990af3614d10630018e7ce809c5e9097e8c98a1f676ea74bb8a1f35e8c",
+        "cf123538ceadbdb2f5cd2ac9388858a278edde92a4420747b757b4acd7d9e2d4"
+      ]
+    },
+    "observed": {
+      "wallMs": 10820,
+      "firstAttempt": true,
+      "rewinds": 0,
+      "rewoundFrames": 0,
+      "gameplaySubmissions": 2,
+      "syntaxRetries": 0,
+      "winningFrames": 77
+    }
+  },
+  {
+    "encounter": "gap",
+    "variant": "B",
+    "cadence": "variable",
+    "format": "map",
+    "turns": [
+      {
+        "source": "hold(\"RIGHT+B\", 11)\nhold(\"RIGHT+B+A\", 25)\nhold(\"RIGHT+B\", 60)",
+        "reason": "Carry the successful slower-approach jump all the way through the far-bank landing."
+      }
+    ],
+    "expected": {
+      "start": "3f5245c378f2180cfd85ea21b36d63e7bb8663e49a76b3fe6d97f7099a0c7a54",
+      "endpoints": [
+        "d4e2a225ddcb17c09c5592b67fe9aaa7c95d403dcb6ed0a546fbd6999a70401f"
+      ]
+    },
+    "observed": {
+      "wallMs": 6089,
+      "firstAttempt": true,
+      "rewinds": 0,
+      "rewoundFrames": 0,
+      "gameplaySubmissions": 1,
+      "syntaxRetries": 0,
+      "winningFrames": 74
+    }
+  }
+]

@@ -1,0 +1,29 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>World 1-1 · Pipe encounter</title>
+<style>:root{color-scheme:dark;font:16px/1.5 system-ui;background:#10151d;color:#edf2ee}body{max-width:920px;margin:2rem auto;padding:0 1rem}main{display:grid;grid-template-columns:3fr 2fr;gap:1.5rem}img{width:100%;aspect-ratio:4/3;image-rendering:pixelated}button,select{font:inherit;padding:.35rem}input{width:100%}#alert{color:#ffcf80}li[aria-current=true]{font-weight:bold;color:#a7e3bb}@media(max-width:650px){main{display:block}}</style>
+<h1>World 1-1 · Pipe encounter</h1><p><label>Recording <select id="pick"></select></label></p>
+<main><section><img alt="Recorded NES gameplay"><input id="seek" type="range" min="0" value="0" aria-label="Replay frame"><button id="play">Play moves</button> <output></output></section>
+<section><h2>Orders</h2><ol></ol><p id="scene"></p><p id="alert"></p><p id="result"></p><p id="pad"></p></section></main>
+<script>
+const runs=/*RUNS*/;
+const pick=document.querySelector("#pick"),seek=document.querySelector("#seek"),play=document.querySelector("#play");
+for(const [i,r] of runs.entries())pick.add(new Option(r.label,i));
+let run,anim;
+function stop(){cancelAnimationFrame(anim);anim=0;play.textContent="Play moves"}
+function show(){
+ const t=Number(seek.value),f=run.film[t],a=run.history.findLast(e=>e.start<=t);
+ document.images[0].src="data:image/jpeg;base64,"+f.image;document.querySelector("output").textContent="Frame "+t+" / "+seek.max;
+ document.querySelector("#scene").textContent=a?.description??"";
+ document.querySelector("#alert").textContent=a?.alert??"";
+ document.querySelector("#result").textContent=a && t>=a.start+a.frames?"Result · "+a.outcome:"";
+ document.querySelector("#pad").textContent="Buttons · "+f.buttons;
+ [...document.querySelector("ol").children].forEach((li,i)=>li.setAttribute("aria-current",String(run.history[i]===a)));
+}
+function load(){stop();run=runs[pick.value];seek.max=run.film.length-1;seek.value=0;
+ document.querySelector("ol").replaceChildren(...run.history.map(e=>{const li=document.createElement("li");li.textContent=e.order.replaceAll("_"," ")+(e.elapsedMs?' · '+(e.elapsedMs/1000).toFixed(1)+' s to decide':'');return li}));show()}
+pick.onchange=load;seek.oninput=()=>{stop();show()};
+play.onclick=()=>{if(anim){stop();return}if(+seek.value>=+seek.max)seek.value=0;
+ const start=performance.now(),frame=+seek.value;play.textContent="Pause";
+ const tick=now=>{seek.value=Math.min(+seek.max,frame+Math.floor((now-start)*.0600988));show();if(+seek.value>=+seek.max)stop();else anim=requestAnimationFrame(tick)};anim=requestAnimationFrame(tick)};
+if(location.hash==="#gary"){const i=runs.findIndex(r=>r.label==="Gary's decisions");if(i>=0)pick.value=i}
+load();
+</script></html>

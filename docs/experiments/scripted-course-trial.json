@@ -1,0 +1,195 @@
+[
+  {
+    "encounter": "course",
+    "variant": "A",
+    "format": "map",
+    "cadence": "variable",
+    "forgiving": true,
+    "turns": [
+      {
+        "source": "hold(\"RIGHT+B\", 57)\nhold(\"RIGHT+B+A\", 5)\nhold(\"RIGHT+B\", 53)",
+        "reason": "Run up and tap jump to descend on the first walker, then inspect the next terrain."
+      },
+      {
+        "source": "hold(\"RIGHT+B\", 37)\nwait(65)",
+        "reason": "Settle at the pipe wall while the plant cycles."
+      },
+      {
+        "source": "wait(65)",
+        "reason": "Check for retraction before committing to the jump."
+      },
+      {
+        "source": "hold(\"RIGHT+B+A\", 32)\nhold(\"RIGHT+B\", 53)",
+        "reason": "Take the high route onto the one-way platform and inspect ahead while still on it."
+      },
+      {
+        "source": "hold(\"RIGHT+B+A\", 23)\nhold(\"RIGHT+B\", 39)",
+        "reason": "Jump from the platform edge toward the higher surfaces and pass above the Goomba."
+      },
+      {
+        "source": "hold(\"RIGHT+B\", 19)\nhold(\"RIGHT+B+A\", 18)\nhold(\"RIGHT+B\", 32)",
+        "reason": "Land on the solid shelf and hop over the short step to the right."
+      },
+      {
+        "source": "hold(\"RIGHT+B\", 41)",
+        "reason": "Run along the visible flat floor to see what comes into view."
+      },
+      {
+        "rewind": 6,
+        "reason": "Retry the flat stretch, jumping over the two Goombas that appeared."
+      },
+      {
+        "source": "hold(\"RIGHT+B\", 20)\nhold(\"RIGHT+B+A\", 31)\nhold(\"RIGHT+B\", 34)",
+        "reason": "Launch with room before contact and stay airborne across the second walker."
+      },
+      {
+        "rewind": 6,
+        "reason": "Delay takeoff so the descent reaches the third enemy from above."
+      },
+      {
+        "source": "hold(\"RIGHT+B\", 29)\nhold(\"RIGHT+B+A\", 30)\nhold(\"RIGHT+B\", 49)",
+        "reason": "Launch just before the first Goomba and carry the longer arc over the Paragoomba."
+      },
+      {
+        "source": "hold(\"RIGHT+B\", 34)\nhold(\"RIGHT+B+A\", 28)\nhold(\"RIGHT+B\", 40)",
+        "reason": "Run to within roughly 18 px of the lip, then make a sustained jump across the opening."
+      },
+      {
+        "source": "hold(\"RIGHT+B\", 39)",
+        "reason": "Pass underneath the airborne Paratroopas on the bottom floor."
+      },
+      {
+        "source": "hold(\"RIGHT+B\", 17)\nhold(\"RIGHT+B+A\", 15)\nhold(\"RIGHT+B\", 32)",
+        "reason": "Let the high enemies pass overhead, then jump before the ground Koopa."
+      },
+      {
+        "source": "hold(\"RIGHT+B\", 30)",
+        "reason": "Carry rightward momentum across the narrow opening while falling from the block."
+      },
+      {
+        "source": "hold(\"RIGHT+B+A\", 23)\nhold(\"RIGHT+B\", 25)",
+        "reason": "Jump up the staircase and inspect the elevated gap before leaving its edge."
+      },
+      {
+        "rewind": 13,
+        "reason": "The previous script ended one frame after leaving the top step. Release and repress A while still supported."
+      },
+      {
+        "source": "hold(\"RIGHT+B+A\", 23)\nhold(\"RIGHT+B\", 20)\nhold(\"RIGHT+B+A\", 24)\nhold(\"RIGHT+B\", 40)",
+        "reason": "Take off again at frame 44 from the top step and clear the ditch."
+      },
+      {
+        "source": "hold(\"RIGHT+B\", 16)\nwait(58)",
+        "reason": "Settle at the next pipe. Check both plants before crossing."
+      },
+      {
+        "source": "hold(\"RIGHT+B+A\", 24)\nhold(\"RIGHT+B\", 19)",
+        "reason": "Advance over the retracted first plant, then reassess the elevated second opening."
+      },
+      {
+        "source": "hold(\"RIGHT+B\", 23)",
+        "reason": "Drop into the space before the second pipe and check whether the plant finishes retracting."
+      },
+      {
+        "rewind": 16,
+        "reason": "Encountered a hazard on descent; delay the crossing to change the timing."
+      },
+      {
+        "source": "wait(47)\nhold(\"RIGHT+B+A\", 34)\nhold(\"RIGHT+B\", 45)",
+        "reason": "Wait out the fire plant's previous extended phase, then jump and run up to the taller pipe."
+      },
+      {
+        "source": "hold(\"RIGHT+B+A\", 29)\nhold(\"RIGHT+B\", 54)",
+        "reason": "Cross the taller pipe while its plant is retracted. Approach the staircase."
+      },
+      {
+        "source": "hold(\"RIGHT+B+A\", 27)\nhold(\"RIGHT+B\", 56)",
+        "reason": "Clear the staircase and scout the floor beyond it."
+      },
+      {
+        "source": "hold(\"RIGHT+B\", 18)",
+        "reason": "Finish the descent at the near side of the small rise."
+      },
+      {
+        "rewind": 20,
+        "reason": "The Koopa is directly above my head at the wall. Revise the previous crossing to jump from the top of the staircase."
+      },
+      {
+        "source": "hold(\"RIGHT+B+A\", 27)\nhold(\"RIGHT+B\", 36)\nhold(\"RIGHT+B+A\", 30)\nhold(\"RIGHT+B\", 38)",
+        "reason": "Jump again near the right edge of the high stair and pass above the red Koopa."
+      },
+      {
+        "source": "hold(\"LEFT\", 18)\nwait(6)",
+        "reason": "Brake during the fall to land on the near bank before jumping to the raised far edge."
+      },
+      {
+        "source": "hold(\"RIGHT+B+A\", 30)\nhold(\"RIGHT+B\", 23)",
+        "reason": "Jump immediately from the near bank and carry onto the raised surface."
+      },
+      {
+        "source": "hold(\"RIGHT+B\", 57)",
+        "reason": "The nearer pipe lip is within the falling trajectory; continue across it onto the plain."
+      },
+      {
+        "source": "hold(\"RIGHT+B\", 41)",
+        "reason": "Advance to reveal the right side of the plain and look for the goal card."
+      },
+      {
+        "source": "hold(\"RIGHT+B\", 15)",
+        "reason": "Keep moving until the card enters the visible window."
+      },
+      {
+        "source": "hold(\"RIGHT+B\", 11)\nhold(\"RIGHT+B+A\", 18)\nhold(\"RIGHT+B\", 46)",
+        "reason": "Close about 40 px, then jump into the card while rising toward its height."
+      },
+      {
+        "rewind": 28,
+        "reason": "Passed the card without collecting it. Set up a more vertical jump directly underneath."
+      },
+      {
+        "source": "hold(\"RIGHT+B\", 8)\nhold(\"LEFT\", 28)",
+        "reason": "Brake on the approach so the next jump can stay underneath the target."
+      },
+      {
+        "source": "hold(\"RIGHT+A\", 11)\nhold(\"A\", 19)\nwait(42)",
+        "reason": "Jump almost straight up with a small right correction to enter the card from below."
+      }
+    ],
+    "expected": {
+      "endpoints": [
+        "34a150a5baa7e9fbdeef84ca07339a9b2f487a4310771fa5de190c1a140cd7ac",
+        "9e9f1612c275eb9962e26fe23f077171c170e72341e3faf759010e7cdd9a16f7",
+        "ae0058795440abbbfd82287dd6b5cae6d1093195bb2fcbd40ee38c5486987667",
+        "1b93dbd3e7f2fee7a7b92b0e1f7814c3f6d6ea575577aef0b9f803ee516312fc",
+        "0764b24566a1805aab241189cdf9f780df6efb21a95e19281884a376ffda40ea",
+        "a2f8c41138c6334839c681ac2937a4ee3abacaed2de1c9f1ccdbc082793a6998",
+        "aa817205bebba76b733bd3738b2ac5dc5d7e37e21215020bee2f03b29c712dd4",
+        "10aa3bdcb390fda6ff91f87fef4f22a3858f8212a65db49e5b59f5324c746cf3",
+        "7bab5abdbe6f1dbe6b7a204de674b7a82cbaab7a6aa0a8c067edb51597d3a6f5",
+        "48e738e71a0b53994a86be128bb3f048732d29d06da3418f89c2d3e98bd48ed5",
+        "9dbbfc66c8b697faf61ab986b6311ef5d672a198feff78013a4d66495211b376",
+        "b8459bb9ac5e6c2280093fb49c8d94b1eca6028cba29e8f8bafbe7aa02c96259",
+        "bebba8d945605c8d216db760e3e8897cb71781e6d849ec94171389b8238b38a1",
+        "db144d0e1f68af9741554ed5403547229bc51d603cff6f107fb993f39ddd59ea",
+        "572e18abcbec13eed320c8a91f2b8c00ac86c0a76a2b4686621114e26cf5b0da",
+        "c171bff52997a3eee99d70baafef4c277422a188615f9515adab43c8eae024fd",
+        "ff726954c72d25beaab49b14ebc82ebde75b92055de3847cddef895e3dcc28ff",
+        "d3e653af88bfdeb862f3df65f727b422c2cee52479d36c82e663559f79c4d3e5",
+        "2908d37c5152e793505aeb2671318610a8c8a2a884adcb4413a10c5281cda8a7",
+        "ff6dc2f9a18ec902164e06e1648b6a8a0143a59624f804ba7ced1521a8afc148",
+        "963de4de6e163dfd3bd5231346ca07b620cc61d3da5cf1e2521d3bdf24171fc7",
+        "963188fe706f6df70d6202483fca32f4cf7f234ef22639283cd6d7617a9e02ba",
+        "c5c92aab0a216f4c8b4893c8e481e65d6f95e01370fb50438c5b39bd4ad3d6db",
+        "883927172322e051dbf08c8bc9069735f8d5848f27a436a9c5356dbe79eafe60",
+        "9905ad58346bbd0fe90b7c60a05412abd9ad1783276b33dd94f225393b8b9e11",
+        "18355ea381e8999e7ef7f8f30615628fbaafcf52362bab93ad0eaaba38f8231d",
+        "6e1814c5ecb97d1fed0b9555009a31ac3fde8b5ddd0c434df78403355b0b9489",
+        "70eab1ed395ce5505da2d4eeafce7ed5b81bc6b659145769942168e37975474f",
+        "02d43786ab92b64b917cf95778a682c60f766a27d79a21af4457aae7f8683b59",
+        "f154897ecf8b5cec508a10a19536032e7901b6c150ddf58349396d03c40f9630",
+        "e1311f568077ece32824a647f1ebd66c53c7e41b7e7ae4882cdc7fd2006c7a0d"
+      ],
+      "start": "a30a7551139ef41396399886dc9c549cd989c4fee017c2e2470ee26f6d713338"
+    }
+  }
+]

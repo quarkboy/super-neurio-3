@@ -1,0 +1,115 @@
+diff --git a/tetanes-core/src/ppu.rs b/tetanes-core/src/ppu.rs
+index 0f14b39..6692c86 100644
+--- a/tetanes-core/src/ppu.rs
++++ b/tetanes-core/src/ppu.rs
+@@ -197,6 +197,12 @@ pub struct Ppu {
+     /// Whether PPU is skipping rendering (used for
+     /// [`HeadlessMode`](crate::control_deck::HeadlessMode)).
+     pub skip_rendering: bool,
++    /// Use the NTSC MMC3 prediction clock on this headless fork.
++    #[serde(skip)]
++    pub prediction_clock: bool,
++    /// Visible dots advanced without executing the pixel and fetch pipeline.
++    #[serde(skip)]
++    pub prediction_skipped_dots: u64,
+ 
+     /// Scanline is visible. *Derived* from `scanline`; recomputed once per scanline so the
+     /// per-dot paths test a bool instead of a range. Writing it does not move the PPU.
+@@ -545,6 +551,8 @@ impl Ppu {
+ 
+             region,
+             skip_rendering: false,
++            prediction_clock: false,
++            prediction_skipped_dots: 0,
+             reset_signal: false,
+             emulate_warmup: false,
+         };
+@@ -871,6 +879,27 @@ impl Ppu {
+         self.open_bus = 0; // Clear open bus every frame
+     }
+ 
++    fn prediction_evaluate_sprites(&mut self) {
++        self.secondary_oamdata = ConstArray::filled(0xff);
++        self.spr_count = 0;
++        self.spr_zero_visible = false;
++        for sprite in 0..64 {
++            let start = sprite * 4;
++            let y = u16::from(self.oamdata[start]);
++            if !(y..y + self.ctrl_spr_height).contains(&self.scanline) {
++                continue;
++            }
++            if self.spr_count == 8 {
++                self.set_spr_overflow(true);
++                break;
++            }
++            let dest = usize::from(self.spr_count) * 4;
++            self.secondary_oamdata[dest..dest + 4].copy_from_slice(&self.oamdata[start..start + 4]);
++            self.spr_zero_visible |= sprite == 0;
++            self.spr_count += 1;
++        }
++    }
++
+     fn oam_eval_cycle(&mut self) {
+         if self.cycle & 0x01 == 0x01 {
+             // Odd cycles are reads from OAM
+@@ -1825,6 +1854,10 @@ impl Bus {
+     /// Clocks the PPU forward until it catches up to `clock` master cycles.
+     #[inline(always)]
+     pub fn ppu_clock_to(&mut self, clock: u32) {
++        if self.ppu.prediction_clock {
++            self.clock_prediction_to(clock);
++            return;
++        }
+         let divider = u32::from(self.ppu.clock_divider);
+         while self.ppu.master_clock + divider <= clock {
+             self.ppu_clock();
+@@ -1832,6 +1865,49 @@ impl Bus {
+         }
+     }
+ 
++    // The SMB3 host enables this only on NTSC MMC3 headless forks. CPU
++    // accesses still see the current raster position. Sprite fetches in
++    // hblank clock the mapper from the actual selected pattern tables.
++    fn clock_prediction_to(&mut self, clock: u32) {
++        const DIVIDER: u32 = 4;
++        while self.ppu.master_clock + DIVIDER <= clock {
++            let p = &mut self.ppu;
++            let dot = p.cycle;
++            let sprite_y = u16::from(p.oamdata[0]);
++            // Keep pixel overlap evaluation on the lines where sprite zero
++            // could be read, including the line preparing its shifters.
++            if p.is_visible_scanline
++                && dot < 256
++                && p.ctrl_bg_select == 0
++                && !(sprite_y.saturating_sub(1)..=sprite_y + p.ctrl_spr_height + 1)
++                    .contains(&p.scanline)
++                && !p.mask_pending_rendering_update
++                && p.scroll.delay_v_cycles == 0
++            {
++                let dots = ((clock - p.master_clock) / DIVIDER).min(u32::from(256 - dot)) as u16;
++                let end = dot + dots;
++                p.cycle = end;
++                p.master_clock += u32::from(dots) * DIVIDER;
++                p.prediction_skipped_dots += u64::from(dots);
++                if p.mask_rendering_enabled {
++                    // BG on pattern table zero keeps A12 low throughout the
++                    // skipped fetches. Horizontal scroll advances every tile.
++                    for _ in dot / 8..end / 8 {
++                        p.scroll.increment_x();
++                    }
++                    if end == 256 {
++                        p.scroll.increment_y();
++                        p.prediction_evaluate_sprites();
++                        self.notify_ppu_bus(0);
++                    }
++                }
++                continue;
++            }
++            self.ppu_clock();
++            self.ppu.master_clock += DIVIDER;
++        }
++    }
++
+     // $2007 | RW  | PPUDATA
+     /// Reads $2007 PPUDATA. Everything below the palettes returns the *previous* read's buffered
+     /// value, and the address is incremented either way.

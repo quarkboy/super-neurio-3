@@ -1,5 +1,7 @@
 # From the first Goomba to the end of SMB3
 
+Steps 1–7 of the [maneuver-controller validation sequence](#maneuver-controller-validation-sequence) have a working mushroom fork, scored opposing orders, SDK replacements and native real-time trials. Step 8 remains open. On retest the footing and wall controller scored 9/10 pairs in 1-4 and 1-3 with frame stepping and 8/10 in each at normal speed when Jev received the standing order on first sight. With the same motor in the held-out 2-1 brick enclosure, Mario fulfilled 8/10 bypass orders and 0/10 collection orders in each of two timing windows. [Original measurements](experiments/mushroom-fork.md) · [Controller tests and replays](experiments/footing-and-walls.md)
+
 ## What counts as success
 
 Ship a system in which Neuro can start a one-player US PRG1 game, visit Worlds 1 through 8 in sequence, defeat Bowser, and reach the ending. She chooses where to go, what risks to take, and when to change her mind. Ordinary deaths, earned items, alternate routes within a world, and in-game continues are part of play. The scored campaign uses normal-speed emulation, controller inputs, and one continuous timeline. Record every death, continue, intervention, and elapsed minute. Confirm the ending through both game state and the recorded ending sequence.
@@ -20,6 +22,61 @@ The baseline is commit `b071a9e` with TetaNES `344b607`. A real Gary/Gemini orde
 | Local tooling | Operator console, OBS sidebar, manual input, human-generated checkpoints, three integration tests | Add a corpus of encounters, a campaign runner and telemetry that explains a failed decision at a specific frame. |
 
 Implementation entry points are [the host](../src/main.rs), [the adapter](../service/smb3.ts), [session control](../service/server.ts), [the bridges](../service/bridges.ts), [batch stepping](../scripts/batch.ts), and [the current tests](../tests/integration.test.ts).
+
+## Maneuver-controller validation sequence
+
+**Neuro sets the intent, Jev chooses a maneuver, and the local executor handles the buttons.** At a mushroom encounter the same two options, “continue along the route” and “pursue the visible mushroom,” make sense under either order. The selector sees Mario's motion, the item's position and motion, nearby terrain, the verbatim order, and the result of the previous maneuver. The executor owns steering, braking, takeoff and landing on the NES clock. A pickup, lost target, blocked route, new order or expired decision triggers a fresh look. “Wait and reassess” is useful when something observable can change; give it a deadline and a way to report a persistent stall.
+
+Keep the menu stable for the same physical situation, including across contradictory orders. Offer two or three genuine alternatives when available. With only one legal continuation, let the executor proceed under the active order; if the objective has become impossible, tell Neuro what happened. The game adapter may rule out physically unavailable actions. Scoring code, fixture identifiers, winning coordinates and simulated outcomes stay outside the chooser's input. Any future lookahead policy gets its own benchmark column.
+
+### Why start with a detour?
+
+At one 1-1 gap, Jev chose the successful timing in 11 of 12 trials where exactly one of two committed choices could work. With “jump now or reassess” it landed 27/30; replaying those timings on other starts landed 143/270. A local speed-and-distance rule landed 10/10 distinct starts. That gives us a motor baseline and a reason to spend the next Jev call on a choice that depends on *what Neuro wants*. [Takeoff experiment](experiments/takeoff-decisions.md)
+
+Gary already changed play at a stalled hill, but both coached 1-2 entrance attempts subsequently died at the pipe-side gap. Jev identified a gap's direction or absence on 15/16 image checks, yet text, image and combined input all failed the tested late 1-2 approaches. Start with text and independent RAM scoring. Try an image when a particular perception error explains a miss, and measure its effect on the action and latency. [World 1-2 transfer](experiments/world-1-2-transfer.md) · [Image experiment](experiments/jev-images.md)
+
+### A. Prove one meaningful choice
+
+| Step | Small change | Evidence needed to advance |
+| --- | --- | --- |
+| 1. Capture a real fork | Start as small Mario with one exposed mushroom, room to bypass it and a shared downstream landmark. Record the setup as ordinary inputs. | From the identical snapshot produce two offline reference clips. In one, Mario collects the mushroom and reaches the landmark alive. In the other, he reaches it alive without collecting. Replace the fixture if either arm is impossible. |
+| 2. Make the score trustworthy | Track the item instance, pickup evidence, Mario's form, lives and landmark crossing. Give each branch a fixed frame budget. | The scorer accepts both reference clips under their respective wishes, rejects them under the opposite wish, and rejects a death, a timeout and an item that simply scrolls offscreen as a pickup. Save the evidence frames. |
+| 3. Build two reusable maneuvers | Implement continue and pursue using relative terrain and a tracked target. Force each choice directly, with Jev disconnected. Start while the item is drifting both toward and away from Mario. | Both choices can deliver their intended outcomes from the same starts. Log the first failure as steering, sensing or target loss before changing the selector. |
+| 4. Give Jev the fork | Run “get the mushroom, then keep going” and “leave it and keep going” from identical starts. Only the order changes. Rotate option order and retain both replays. | On ten reserved feasible start pairs, target at least eight pairs in which **both** wishes succeed. Report each arm as well as the paired score. An always-pursue policy can pass one arm and still score zero pairs. |
+| 5. Check what Jev adds | Compare with always-continue, always-pursue, and a small order-aware selector using the same observations, free text and executor. Mix in previously unseen paraphrases and compare outputs with orders swapped. | Publish paired counts and examples where the chosen maneuver changed the game. Keep the simpler selector for this fork if it ties or wins. Carry Jev forward on forks where language or context produces a measurable benefit. |
+| 6. Put Gary in the loop | Give Gary two audience intentions through the SDK and pass its resulting words to the chooser unchanged. Include “actually, leave it” once before pickup and once after pickup. | Show a paired clip with different observable outcomes. Before pickup, verify cancellation and safe continuation. After pickup, report the completed pickup accurately. In both cases reject any late decision for the superseded order. |
+| 7. Unpause | Replay the same orders at normal speed with measured delays, then with injected 100, 250 and 500 ms delays. Run the local executor while waiting. | At normal speed target the same eight successful pairs out of ten under measured latency. Under injected delay report missed windows and fallback outcomes; require zero stale decisions applied after cancellation. Separate Gary's order latency from Jev's decision latency. |
+
+The first deliverable is **one command that restores the mushroom fork twice, runs the opposing orders, prints both RAM verdicts and opens or links the synchronized replays**. Build the reference clips and scorer first. A debate about prompt wording cannot resolve a physically impossible detour.
+
+### B. Transfer one skill at a time
+
+| Step | Extend one thing | Evidence needed to advance |
+| --- | --- | --- |
+| 8. Move the item | Freeze the initial maneuvers and prompts. Repeat the paired test in an unseen room, with a new approach speed and a moving item. | Publish first-attempt scores before tuning. Aim for 8/10 paired successes in the new room; count “target lost” explicitly. Reserve another room if this one becomes a training case. |
+| 9. Change the target | Use the first walker for “stomp it” versus “pass it unharmed.” Verify a stomp or a clean bypass using the original actor instance and survival through the encounter. | Demonstrate both outcomes from the same start, then repeat on a second walker encounter with the same menu. Show whether errors came from selecting the wrong goal or executing the selected move. |
+| 10. Change the terrain | Compare a flat gap, a slope and the gap next to the 1-2 pipe. Begin far enough upstream for route choice to matter. Test earlier approaches to the pipe locally before scoring Jev. | Demonstrate a legal crossing, verify the landing surface against frames, then freeze the observation and test on a withheld crossing. Compare with repeated full jumps and the local timing rule. Record any starts whose feasible route is still unknown. |
+| 11. Compose a room | Place an item decision and a hazard in one uninterrupted room run. Keep the order active across the two encounters and bound repeated deferrals. | Collect or bypass as ordered **and** reach the room exit alive. Include a vanished target and a stall. Verify that recovery pursues the outstanding wish or reports why it cannot. |
+| 12. Clear two stages | Run 1-1 and 1-2 separately from their playable entrances. Test a plain clear and a clear containing an optional detour. | For each stage, verify the goal card, retained card and controllable map with the correct panel cleared. Report 20 starts per stage, aiming for 18/20 plain clears; report detour fidelity separately. Keep complete runs, including deaths. |
+| 13. Connect the stages | Start on the map, enter a stage, clear it and follow a new order to another reachable panel. Add a death-and-retry branch. | Show both stage clears on one timeline, and a separate trace in which a life debit, map return, re-entry and recovery all agree with the journal. |
+
+### C. Widen from World 1 to a campaign
+
+| Step | Playable increment | Evidence needed to advance |
+| --- | --- | --- |
+| 14. Give Neuro a map choice | Offer two reachable destinations or a meaningful inventory decision. Use opposing wishes such as “save the item” and “use it here.” | From the same map and inventory, verify distinct destinations or item counts. Carry the chosen constraint through the next stage entry. |
+| 15. Add the fortress | Validate a door transition, then a boss encounter, then the whole fortress. Reuse the same order across rooms. | Observe the intended destination room, boss defeat and resulting map change. Exercise one failed approach followed by a different maneuver. |
+| 16. Finish World 1 | Isolate airship scrolling, boss survival and reward collection before chaining the world from power-on. | Verify player control in World 2. Target the existing World 1 gate of 8/10 continuous runs under a declared budget. Include at least one genuine high-level choice in each scored run. |
+| 17. Transfer to World 2 | Freeze the World 1 build and attempt the selected route. Turn the first recurring new obstacle into a fixture. Collect one development case and reserve a second instance before fixing it. | Publish the initial misses, pass the withheld instance and rerun the World 1 suite. Clear World 2 from its entrance and verify the next-world handoff. |
+| 18. Expand through Worlds 3–7 | Repeat that loop one world at a time. Prioritize mechanics blocking the chosen route, such as swimming, vertical rooms, moving platforms, slippery terrain or branching pipes. | For each new mechanic show an isolated success, transfer to another encounter, and a continuous stage clear. For each world verify its own entrance-to-successor run. Record optional panels and bypasses in the coverage ledger. |
+| 19. Join longer sessions | Chain two adjacent worlds, then four. Introduce a continue, SDK reconnect, and broadcast pause/resume in separate recovery tests. | Preserve world progress, inventory, current wish and timeline identity. Replay the first divergence after any failure. Report lives, continues, manual rescues, model calls and elapsed play time. |
+| 20. Finish World 8 and run the campaign | Verify its required route, Bowser encounter and ending separately, then start a fresh eight-world run at normal speed. | First record one continuous unassisted ending. Apply the existing release target of 3/5 unassisted campaigns within four active hours each. Report optional-stage coverage separately. Repeat SDK intent and interruption checks with real Neuro when available. |
+
+### How to read each result
+
+The counts above are proposed engineering gates. Before a scored batch, fix the starts, order pairs, model version, time budget and success predicate. Keep development and held-out rooms separate. Count a deterministic start once for controller reliability and label repeated provider samples from that start. On a two- or three-choice fork, execute each candidate offline from a copy of the same state. Report how often exactly one option works, several work or none work. This makes it possible to distinguish an unavailable maneuver from a bad choice.
+
+For each promoted build retain the matched clips, verbatim orders, offered menu, selected maneuver, applied input trace and independent outcome. Report **orders fulfilled while surviving**, unassisted clears, and errors by layer first. Then report p50/p95 decision-to-input time, missed deadlines, calls per encounter and cost per clear. If the simpler controller wins a task, use it there. Widen Jev's responsibilities when held-out play supports doing so.
 
 ## Who decides what
 
@@ -58,6 +115,8 @@ The Milestone 1 gate passes on the local US PRG1 ROM. The regression suite compa
 World 1 regression coverage now includes a scrolling gap, the title-to-map transition, inventory opening and closing, the 1-1 entrance, and a death followed by controllable map movement. The death fixture requires one life debit and an observed move to another node. Vertical rooms, enemy slot reuse and distinct door destinations remain open Milestone 2 cases.
 
 ### 3. Clear World 1-1 with general movement
+
+The recorded 1-1 clear with 50 Jev decisions is an assisted integration baseline. The adapter supplied encounter-specific maneuvers and recommendations. Score general movement separately using the same grounded or airborne controls across encounters, factual observations, and held-out starts and layouts.
 
 - Begin with walking, running, braking, short/full jumps, air steering, stomping and landing. Derive feasible takeoff and landing intervals over speed, form, available runway and moving obstacles. Add short closed-loop moves such as “land on this surface” and “pass this enemy on the left.” Replace Goomba-distance constants as the general controller demonstrates better results.
 - Train or tune on varied encounter states: shift the start by a few valid input frames, approach at walking and running speeds, change Mario’s form and vary the enemy’s phase. Include cases where stopping is the best choice. Test “stomp,” “avoid,” and “retreat” against the same enemy.
@@ -141,7 +200,7 @@ Use the traces to estimate where a run loses the most lives or time. A frequent 
 Give the high-level actor equally useful feedback. Compare two routes to the same castle by lives spent, items gained, minutes and eventual world-clear rate. Offer Neuro the estimated tradeoff and retain the route she chose. After repeated deaths, tell her which tactic failed and what genuinely different options remain. Judge the usefulness of that feedback by whether her next order changes the outcome in paired trials.
 
 
-## First implementation batch
+## Original spike implementation batch
 
 1. **Unify the executor and capture traces.** Deliver one headless command that can run the same decision, timing gate and button sequence as live play, then explain the first divergent frame.
 2. **Package the first five fixtures.** Title-to-map, map-to-1-1, approach the first Goomba, cross a gap, and collect the goal card/return to the map. Add opposing orders and a mid-jump replacement to the Goomba/gap cases.

@@ -85,4 +85,17 @@ test("named encounters have independent goals and a replayable failure window", 
   );
   const injected = run("fixture", "first-goomba", "--fault=drop-all");
   assert.equal(injected.status, 1);
+  const steppedDir = mkdtempSync(join(tmpdir(), "mario-fixed-steps-"));
+  t.after(() => rmSync(steppedDir, { recursive: true, force: true }));
+  const stepped = spawnSync(process.execPath,
+    ["scripts/fixture.ts", "entrance-goomba", "--step-frames=7"], {
+      encoding: "utf8", env: { ...process.env, NES_TRACE_DIR: steppedDir },
+    });
+  const journal = readdirSync(steppedDir).find(n => n.endsWith(".decisions.jsonl"));
+  const requests = readFileSync(join(steppedDir, journal), "utf8").trim().split("\n")
+    .map(line => JSON.parse(line)).filter(e => e.type === "request");
+  assert.ok(requests.length > 4, stepped.stderr);
+  assert.equal(requests[0].observation.current.x, 24);
+  for (let i = 1; i < requests.length; i++)
+    assert.equal(requests[i].frame - requests[i - 1].frame, 7);
 });

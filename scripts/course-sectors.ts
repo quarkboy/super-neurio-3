@@ -1,0 +1,399 @@
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { randomUUID } from "node:crypto";
+import { join, resolve } from "node:path";
+import { gzipSync, gunzipSync } from "node:zlib";
+import { fixedRoom, position, roomKey, type SeenMemory } from "../service/course-motor.ts";
+import { payloadHash } from "../service/smb3.ts";
+import { hasDoorFooting, stageTile } from "../service/stage-routes.ts";
+import { stepGoal } from "./course-goals.ts";
+import {
+  buildSectors,
+  repairSectors,
+  footingPlatform,
+  sectorRoute,
+  sectorVersion,
+  tileMaterials,
+  type SectorData,
+  type Point,
+} from "../service/platform-sectors.ts";
+
+export function shellGateKey(room: string, gate) {
+  return gate?.barriers?.length
+    ? room + ":" + [...gate.barriers].sort((a, b) => a - b).join(",")
+    : null;
+}
+
+// Only promote a pickup when the forecast retains the shell and there is a
+// route back to this gate without spending it on another wall.
+export function gatePickupCheck(graph, gate, suit, room, seen) {
+  const layer = graph.layers[suit === 0 ? 0 : 1];
+  const launch = layer.platforms.find(s => layer.edges[s.id].includes(gate));
+  if (!launch) return undefined;
+  const takeoff = {x:gate.fromX, feet:launch.top};
+  return (forecast, move, category) => {
+    const risk = forecast?.rng;
+    if (!risk || risk.survived !== risk.samples || risk.damaged || category === "danger" ||
+        move.strandedLanding || (risk.grounded !== risk.samples && !move.follow?.masks?.length)) return null;
+    const ram = Buffer.from(forecast.ram,"base64");
+    const slot = ram.subarray(0x661,0x666).indexOf(4);
+    if (slot < 0 || roomKey(forecast) !== room) return null;
+    const back = sectorRoute(graph,position(forecast),takeoff,ram[0xed],false,false,{allowShellAcquisition:false});
+    if (!back) return null;
+    const actor = seen.knownActors(room).find(a => a.visible && a.slot === slot &&
+      a.id === ram[0x671+slot] && a.spawn === ram[0x659+slot]);
+    const text = actor ? `Get the shell near (${actor.x}, ${actor.feet}) for the brick passage.` :
+      "Get a shell for the brick passage.";
+    return {cost:back.cost + move.masks.length, goal:stepGoal(text,"shell",actor,actor?.name)};
+  };
+}
+
+export function reachableShell(actors: ReturnType<SeenMemory["shellSources"]>, pose: Point, graph: SectorData,
+  suit: number, flightReady: boolean, gate, previous?: ReturnType<SeenMemory["knownActors"]>[number] | null) {
+  const layer = graph.layers[suit === 0 ? 0 : 1];
+  const launch = layer.platforms.find(p => layer.edges[p.id].includes(gate));
+  if (!launch) return null;
+  const gateApproach = {x: gate.fromX, feet: launch.top};
+  const options = {allowShellAcquisition: false};
+  const candidates = [];
+  for (const actor of actors) {
+    // A nearby platform across a wall or on the next floor cannot establish
+    // contact with a walking enemy. Allow one tile of vertical slack for slopes.
+    const platform = footingPlatform(graph,layer,actor,17);
+    if (!platform || actor.x < platform.left || actor.x >= platform.right) continue;
+    const path = sectorRoute(graph, pose, actor, suit, false, flightReady, options);
+    if (!path) continue;
+    // The return trip must leave the shell available to open this gate.
+    const back = sectorRoute(graph, actor, gateApproach, suit, false, false, options);
+    if (back) candidates.push({...actor, path, cost: path.cost + back.cost + (actor.stunned ? 0 : 100)});
+  }
+  return candidates.sort((a, b) =>
+    Number(b.visible) - Number(a.visible) ||
+    Number(!b.visible && b.sighting === previous) - Number(!a.visible && a.sighting === previous) ||
+    a.cost - b.cost)[0];
+}
+
+type Portal = {
+  name: string;
+  x: number;
+  y: number;
+  junction?: number;
+  usable: boolean;
+  dest?: number;
+  arrival?: Point;
+};
+type Layout = {
+  key: string;
+  selector: string;
+  vertical: boolean;
+  graph: SectorData;
+  portals: Portal[];
+  card?: Point;
+};
+type Atlas = { version: number; rom: string; stage: string; layouts: Layout[] };
+const folder = () =>
+  resolve("run", "course-sectors", "v" + sectorVersion + "-" + payloadHash);
+const file = (stage: string) => join(folder(), stage + ".json.gz");
+const selector = (cart: Buffer) =>
+  cart.subarray(0x1f54, 0x1f74).toString("hex") +
+  "/" +
+  cart.subarray(0x1b40, 0x1bd0).toString("hex");
+export function readSectors(stage: string): Atlas | null {
+  if (!existsSync(file(stage))) return null;
+  const data = JSON.parse(gunzipSync(readFileSync(file(stage))).toString());
+  if (
+    data.version !== sectorVersion ||
+    data.rom !== payloadHash ||
+    data.stage !== stage
+  )
+    throw Error("Mismatched sector cache");
+  return data;
+}
+
+// Enumerate fixed layout pointers using the retail decoder, on a private
+// entrance snapshot. Neither NPC positions nor the player's choices enter
+// the cache. A junction is resolved at its own source screen.
+export async function prepareSectors(
+  stage: string,
+  host,
+  entrance,
+): Promise<Atlas> {
+  const existing = readSectors(stage);
+  if (existing) return existing;
+  const layouts: Layout[] = [],
+    pending = [],
+    ids = new Map<string, number>();
+  function insert(p, path) {
+    const room = fixedRoom(p),
+      r = Buffer.from(p.ram, "base64"),
+      cart = Buffer.from(p.cart, "base64");
+    const cols = room.width / 16,
+      rows = room.verticalRows || 27,
+      vertical = !!room.verticalRows;
+    const tiles = tileMaterials(cart, cols, rows, vertical, r[0x70a]);
+    const portals = room.portals.map((t) => ({
+      ...t,
+      usable: hasDoorFooting(t, cart, vertical),
+    }));
+    const key = JSON.stringify([
+      room.key,
+      tiles,
+      portals,
+      room.landmarks,
+      cart.subarray(0x1f54, 0x1f74).toString("hex"),
+    ]);
+    if (ids.has(key)) return ids.get(key);
+    const id = layouts.length;
+    ids.set(key, id);
+    // Horizontal layouts encode straight transit pipes with the same mouth
+    // tile at each end and a contiguous vertical pipe body between them.
+    if (!vertical)
+      for (const t of portals.filter((t) => t.name === "transit pipe")) {
+        const col = (t.x >> 4) - 1;
+        for (const direction of [-1, 1]) {
+          let row = (t.y >> 4) + direction;
+          while (
+            row >= 0 &&
+            row < rows &&
+            stageTile(cart, col, row) === 0xba &&
+            stageTile(cart, col + 1, row) === 0xbb
+          )
+            row += direction;
+          const other = portals.find(
+            (u) => u.name === t.name && u.x === t.x && u.y === row * 16,
+          );
+          if (other) {
+            t.dest = id;
+            t.arrival = {
+              x: other.x,
+              feet: other.y + (direction > 0 ? 32 : 0),
+            };
+            break;
+          }
+        }
+      }
+    const card = room.landmarks.find((t) => t.name === "goal card");
+    layouts.push({
+      key: room.key,
+      selector: selector(cart),
+      vertical,
+      graph: buildSectors(cols, rows, tiles),
+      portals,
+      ...(card ? { card: { x: card.x, feet: card.y } } : {}),
+    });
+    pending.push({ id, path, doorLinks: r[0x375] !== 0 });
+    return id;
+  }
+  insert(entrance, []);
+  for (let n = 0; n < pending.length; n++) {
+    const { id, path, doorLinks } = pending[n];
+    for (const portal of layouts[id].portals) {
+      if (!portal.junction || (portal.name === "door" && !doorLinks)) continue;
+      const nextPath = [
+        ...path,
+        { x: portal.x, y: portal.y, junction: portal.junction },
+      ];
+      const { rooms } = await host.next({
+        op: "linked_layout",
+        path: nextPath,
+      });
+      if (!rooms.length) continue;
+      portal.dest = insert(rooms[0], nextPath);
+      const { x, feet } = position(rooms[0]);
+      portal.arrival = { x, feet };
+    }
+  }
+  const data = { version: sectorVersion, rom: payloadHash, stage, layouts };
+  mkdirSync(folder(), { recursive: true });
+  const temp = file(stage) + "." + randomUUID() + ".tmp";
+  try {
+    writeFileSync(temp, gzipSync(JSON.stringify(data)));
+    renameSync(temp, file(stage));
+  } finally {
+    rmSync(temp, { force: true });
+  }
+  return data;
+}
+
+export class CourseSectorRoutes {
+  atlas: Atlas;
+  private active = new Map<number, SectorData>();
+  private portals = new Map<number, Portal[]>();
+  constructor(atlas: Atlas) {
+    this.atlas = atlas;
+  }
+  reset() {
+    this.active.clear();
+    this.portals.clear();
+  }
+  scrollPoint(state, pose, ram, seen, previous) {
+    if (!state) return null;
+    const suit = ram[0xed], graph = state.graph, layer = graph.layers[suit === 0 ? 0 : 1];
+    // Keep the landing target during a jump. Nearest static footing can
+    // change under Mario before he has actually reached the new platform.
+    if (ram[0xd8] && previous?.x >= pose.camera && previous.left <= pose.x + 256)
+      return previous;
+    const held = ram.subarray(0x661,0x666).includes(4);
+    const route = this.route(state,pose,suit,held,seen.entrances,!!(ram[0x56e] || ram[0x3dd] === 127));
+    const edge = route?.path.first;
+    if (route) {
+      const span = layer.platforms.find(s => s.id === (edge?.to ?? route.path.goal));
+      const x = edge?.x ?? route.x;
+      if (span && x >= pose.camera)
+        return {x, y:edge?.y ?? route.y, left:span.left, right:span.right,
+          launchX:edge?.fromX, label:edge ? "platform" : route.name};
+    }
+    // Moving decks can bridge gaps that disconnect the static graph.
+    // Aim for the next fixed landing in the direction of the room exit.
+    // Its reachability and the intermediate deck motions are tested live.
+    const exit = state.layout.card ?? state.layout.portals.find(p => p.usable);
+    if (!exit || exit.x <= pose.x) return null;
+    const footing = footingPlatform(graph,layer,pose);
+    const next = layer.platforms.filter(s => s !== footing && s.left >= Math.max(pose.x,pose.camera) &&
+      s.left <= exit.x && s.top >= pose.cameraY && s.top < pose.cameraY + 240)
+      .sort((a,b) => a.left-b.left || Math.abs(a.top-pose.feet)-Math.abs(b.top-pose.feet))[0];
+    if (!next) return null;
+    return {x:next.left+8, y:next.top, left:next.left, right:next.right, label:"platform"};
+  }
+  observe(p, room?) {
+    const key = roomKey(p),
+      cart = Buffer.from(p.cart, "base64");
+    let matching = this.atlas.layouts
+      .map((layout, id) => ({ layout, id }))
+      .filter((v) => v.layout.key === key);
+    if (!matching.length) return null;
+    if (matching.length > 1) {
+      const tag = selector(cart),
+        exact = matching.filter((v) => v.layout.selector === tag);
+      if (exact.length) matching = exact;
+    }
+    // Multiple decoded layouts can share SMB3's alternate-layout pointer.
+    // Pick the one closest to the current collision map before applying edits.
+    let best = null;
+    for (const { layout, id } of matching) {
+      const base = layout.graph,
+        graph = this.active.get(id) ?? base;
+      const tiles = tileMaterials(
+        cart,
+        base.cols,
+        base.rows,
+        layout.vertical,
+        Number(key.split("/")[0]),
+      );
+      const changed = [];
+      for (let i = 0; i < tiles.length; i++)
+        if (graph.tiles[i] !== tiles[i]) changed.push(i);
+      if (!best || changed.length < best.changed.length)
+        best = { id, layout, graph, tiles, changed };
+    }
+    const graph = repairSectors(best.graph, best.tiles, best.changed);
+    this.active.set(best.id, graph);
+    if (room) {
+      this.portals.set(
+        best.id,
+        room.portals.map((t) => {
+          const fixed = best.layout.portals.find(
+            (u) => u.name === t.name && u.x === t.x && u.y === t.y,
+          );
+          return {
+            ...fixed,
+            ...t,
+            usable: hasDoorFooting(t, cart, best.layout.vertical),
+          };
+        }),
+      );
+    }
+    return {
+      id: best.id,
+      layout: best.layout,
+      graph,
+      edits: best.changed.length,
+    };
+  }
+  route(
+    state,
+    pose: Point,
+    suit: number,
+    held: boolean,
+    memory,
+    flightReady = false,
+  ) {
+    if (!state) return null;
+    const queue = [{ id: state.id, point: pose, cost: 0, first: null }],
+      seen = new Map(),
+      layouts = this.atlas.layouts;
+    let frontier = null, returnFrontier = null,
+      complete = null;
+    while (queue.length) {
+      queue.sort((a, b) => b.cost - a.cost);
+      const n = queue.pop()!;
+      if (complete && n.cost >= complete.cost) break;
+      const returning = !!n.first && memory.isArrivalReturn(layouts[state.id].key,n.first);
+      const key = [n.id, n.point.x, n.point.feet, returning].join("/");
+      if ((seen.get(key) ?? Infinity) <= n.cost) continue;
+      seen.set(key, n.cost);
+      const layout = layouts[n.id],
+        graph = this.active.get(n.id) ?? layout.graph;
+      const test = (name, x, y) => {
+        const path = sectorRoute(
+          graph,
+          n.point,
+          { x, feet: y },
+          suit,
+          held,
+          n.first === null && flightReady,
+        );
+        if (!path) return null;
+        return {
+          cost: n.cost + path.cost,
+          first: n.first ?? { name, x, y, path },
+        };
+      };
+      if (layout.card) {
+        const r = test("goal card", layout.card.x, layout.card.feet);
+        if (r && (!complete || r.cost < complete.cost)) complete = r;
+      }
+      for (const t of this.portals.get(n.id) ?? layout.portals) {
+        if (!t.usable) continue;
+        const r = test(t.name, t.x, t.y);
+        if (!r) continue;
+        const arrivalMouth = memory.isArrivalReturn(layout.key,t);
+        if (returning || arrivalMouth) {
+          if ((!memory.visits(layout.key,t) || (!n.first && arrivalMouth)) &&
+              (!returnFrontier || r.cost < returnFrontier.cost)) returnFrontier = r;
+        } else if (!memory.visits(layout.key,t) && (!frontier || r.cost < frontier.cost)) {
+          frontier = r;
+        }
+        const observed = memory.destinations(layout.key, t);
+        if (observed.length) {
+          for (const dest of observed) {
+            const id =
+              t.dest !== undefined && layouts[t.dest].key === dest.room
+                ? t.dest
+                : layouts.findIndex((l) => l.key === dest.room);
+            if (id >= 0)
+              queue.push({
+                id,
+                point: dest,
+                cost: r.cost + 32,
+                first: r.first,
+              });
+          }
+        } else if (t.dest !== undefined && t.arrival)
+          queue.push({
+            id: t.dest,
+            point: t.arrival,
+            cost: r.cost + 32,
+            first: r.first,
+          });
+      }
+    }
+    return (complete ?? frontier ?? returnFrontier)?.first ?? null;
+  }
+}

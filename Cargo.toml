@@ -14,4 +14,7 @@ jpeg-encoder = "0.6"
 crc32fast = "1"
 
 [profile.dev]
-opt-level = 2
+opt-level = 3
+debug-assertions = false
+overflow-checks = false
+lto = "thin"

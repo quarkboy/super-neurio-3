@@ -1,0 +1,16 @@
+[
+  {
+    "move": "jump_right",
+    "outcome": "Lost a life",
+    "nearestActor": "green fire Piranha Plant",
+    "dxAtDeath": 9,
+    "dyAtDeath": 21
+  },
+  {
+    "farBankHeightRelativeToNearPx": 48,
+    "outcome": "Fell offscreen and lost a life",
+    "farBankSlope": -1,
+    "gapWidthTiles": 1,
+    "move": "right_release"
+  }
+]

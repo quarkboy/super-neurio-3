@@ -49,10 +49,19 @@ export function evidence(packet) {
   const cart = Buffer.from(packet.cart, "base64");
   return {
     endCardFlag: cart[0x1974],
+    completionColumn: cart[0x1d00 + ((ram[0x70a] ? cart[0x197a] : ram[0x79]) >> 4)],
+    hammerBro: cart[0x1f17],
+    inventoryCount: cart.subarray(0x1d80, 0x1d9c).filter(Boolean).length,
+    wandState: ram[0x7bd],
+    koopalingActive: ram.subarray(0x671,0x679).some((id,i)=>id===14 && ram[0x661+i]!==0),
     firstCard: cart[0x1d9c],
+    secondCard: cart[0x1d9d],
+    secondPanelColumn: cart[0x1d08],
     panelColumn: cart[0x1d04], // Mario's Map_Completions entry for X=$40
     mapTile: ram[0xe5],
+    mapCell: cart[0x100 + ram[0x75] - 16 + (ram[0x79] >> 4)],
     entered11: cart[0x1976] === 32 && cart[0x1978] === 0 && cart[0x197a] === 64,
+    entered12: cart[0x1976] === 32 && cart[0x1978] === 0 && cart[0x197a] === 128,
     renderer: ram[0x100],
     mapOperation: ram[0x729],
     mapTravel: ram[0x7b],
@@ -90,7 +99,18 @@ function reachedFirstJunction(s, history) {
     )
   );
 }
-export const fixtures = {
+const encounters = {
+  "entrance-goomba": {
+    slot: null,
+    prefix: [...toWorld1Panel, [1, 3], [0, 79]],
+    order: "stomp on the goomba",
+    limit: 600,
+    start: (s) => s.entered11 && s.tileset === 1 && s.x === 24 && s.y === 384 &&
+      !s.air && s.lives === 4 && s.actorId === 114 && s.actorState === 2,
+    success: (s, history) => s.tileset === 1 && s.lives === 4 && !s.dying &&
+      s.actorId === 114 && s.actorState === 7 && history.some(f => f.air),
+    goal: "Stomp the first Goomba from the playable entrance of 1-1.",
+  },
   "goal-card": {
     slot: null,
     prefix: goalApproach,
@@ -195,5 +215,16 @@ export const fixtures = {
       s.actorId === 114 &&
       s.actorState === 2,
     goal: "Enter 1-1 from its World 1 panel and reach the playable entrance with the first Goomba active.",
+  },
+};
+
+export const fixtures = {
+  ...encounters,
+  "clear-1-1": {
+    ...encounters["entrance-goomba"],
+    order: "Clear World 1-1",
+    limit: 5400,
+    success: encounters["goal-card"].success,
+    goal: encounters["goal-card"].goal,
   },
 };

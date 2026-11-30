@@ -1,0 +1,293 @@
+[
+  {
+    "encounter": "goomba",
+    "variant": "A",
+    "format": "numeric",
+    "turns": [
+      {
+        "reason": "Close some of the 200 px before timing descent.",
+        "source": "hold(\"RIGHT+B\", 42)"
+      },
+      {
+        "reason": "Closing at about 3 px/frame. Run 15 more frames then make a short jump to descend on the walker.",
+        "source": "hold(\"RIGHT+B\", 15)\nhold(\"RIGHT+B+A\", 6)\nhold(\"RIGHT+B\", 64)"
+      }
+    ],
+    "expected": {
+      "start": "a30a7551139ef41396399886dc9c549cd989c4fee017c2e2470ee26f6d713338",
+      "endpoints": [
+        "0723c6b5b890b36a02c8673791dfbe50a6c868cfaefe04e7c6b15b007b9a982d",
+        "56c240dbdb49446457858f3a8e6ae0b2251d7a50a0258d3b5676ad3e0dd72f24"
+      ]
+    }
+  },
+  {
+    "encounter": "goomba",
+    "variant": "B",
+    "format": "map",
+    "turns": [
+      {
+        "reason": "Approach for 26 frames, then measure closing speed.",
+        "source": "hold(\"RIGHT+B\", 26)"
+      },
+      {
+        "reason": "About 22 frames until horizontal overlap; start a short jump now, allowing for the blocks beyond.",
+        "source": "hold(\"RIGHT+B+A\", 3)\nhold(\"RIGHT+B\", 65)"
+      }
+    ],
+    "expected": {
+      "start": "e113b56098e76bfe8635b49c71c494f5516edb910dcadec70ec9f9978c9b0acb",
+      "endpoints": [
+        "6db18e37061d70981a6213581e1661f348319ce3b97dab9113ace5625cf5f551",
+        "9cd21a0d7909b64e50831b0feca91bc6d3d1a155098ac22255d4659d83501a6c"
+      ]
+    }
+  },
+  {
+    "encounter": "pipe",
+    "variant": "A",
+    "format": "map",
+    "turns": [
+      {
+        "reason": "At the wall the plant adds 32 px to the lip. Stay still and check its phase.",
+        "source": "wait(40)"
+      },
+      {
+        "reason": "The plant still occupies its full height. Wait long enough to observe another phase before jumping.",
+        "source": "wait(68)"
+      },
+      {
+        "reason": "With the plant down, cross the lip and brake in the opening before the raised platforms to drop to ground level.",
+        "source": "hold(\"RIGHT+A\", 33)\nhold(\"RIGHT\", 21)\nhold(\"LEFT\", 11)\nwait(70)"
+      }
+    ],
+    "expected": {
+      "start": "18aa237a052fa279c250330642f243a522178ea523ca3b9245d9dd663a8ddf4b",
+      "endpoints": [
+        "5ff7ca40b98676b05713714122ec4223c271a621214d125433184a8e278af071",
+        "345222e969a0d7cddd7cfd4aee8c8b020e110feaa8676de292508c01b50f63d7",
+        "112cfa55b97db1f803984f52ab019927c8b2ae5d54663e6d2b12d250e696b036"
+      ]
+    }
+  },
+  {
+    "encounter": "pipe",
+    "variant": "B",
+    "format": "numeric",
+    "turns": [
+      {
+        "reason": "Wait near the wall for the plant to lower.",
+        "source": "wait(52)"
+      },
+      {
+        "reason": "Plant has lowered 12 px. Allow it to finish retracting then hold a running jump and carry through.",
+        "source": "wait(30)\nhold(\"RIGHT+B+A\", 32)\nhold(\"RIGHT+B\", 64)"
+      },
+      {
+        "reason": "The Goomba is below and close. Keep the current speed to pass beyond it before reaching ground level.",
+        "source": "hold(\"RIGHT+B\", 87)"
+      },
+      {
+        "rewind": 1,
+        "reason": "The pipe was passed, but we continued into danger before reaching the floor. Rewind to the plant observation."
+      },
+      {
+        "reason": "Use walking speed, brake just beyond the 32 px pipe, and let Mario descend near it.",
+        "source": "wait(30)\nhold(\"RIGHT+A\", 33)\nhold(\"RIGHT\", 20)\nhold(\"LEFT\", 11)\nwait(65)"
+      }
+    ],
+    "expected": {
+      "start": "bcff6d6c40fc60ea4e91c37ed895f0eb01fde2db0a1d369819f8dc1ed1a43e11",
+      "endpoints": [
+        "be3800605342468aa2b6f97c14945636ffb121755ab79de0a2adb4970279d1f1",
+        "94d34f2024efd1bb783e3f6bebd8539640c05ed423579b3e8f9f54a33b46643b",
+        "8d3410772da746ee9c1030f6794c1b161ee07b6167e5642436fece3c681697c1",
+        "40c15c4321e5d29f5b5e66bfb5737502d37303c0f098acb327f269286376beb4"
+      ]
+    }
+  },
+  {
+    "encounter": "gap",
+    "variant": "A",
+    "format": "numeric",
+    "turns": [
+      {
+        "reason": "At 2.5 px/frame, 12 frames leave room before the edge. Hold jump to cross onto the lower bank.",
+        "source": "hold(\"RIGHT+B\", 12)\nhold(\"RIGHT+B+A\", 33)\nhold(\"RIGHT+B\", 40)"
+      }
+    ],
+    "expected": {
+      "start": "4fc3417229de2ae78c3d7effb50db94666c7931d60914c6ee9f7f40096c52806",
+      "endpoints": [
+        "89e5accb371f3030ba3e510b05eb65c2365ced673c9d7e1ea66582b1f056c008"
+      ]
+    }
+  },
+  {
+    "encounter": "gap",
+    "variant": "B",
+    "format": "map",
+    "turns": [
+      {
+        "reason": "Positive velocity despite facing left. Accelerate across most of the 31 px runway before launching.",
+        "source": "hold(\"RIGHT+B\", 13)\nhold(\"RIGHT+B+A\", 33)\nhold(\"RIGHT+B\", 40)"
+      }
+    ],
+    "expected": {
+      "start": "3f5245c378f2180cfd85ea21b36d63e7bb8663e49a76b3fe6d97f7099a0c7a54",
+      "endpoints": [
+        "e4ed59acbbd1b5b7c1a6b837b23f43bdc5ce1f831cc2b12f6db53313c79e395f"
+      ]
+    }
+  },
+  {
+    "encounter": "goomba",
+    "variant": "A",
+    "format": "map",
+    "turns": [
+      {
+        "reason": "Close some of the 200 px before timing descent.",
+        "source": "hold(\"RIGHT+B\", 42)"
+      },
+      {
+        "reason": "The low blocks are near the Goomba. Launch before reaching the blocks with a short hold.",
+        "source": "hold(\"RIGHT+B\", 12)\nhold(\"RIGHT+B+A\", 8)\nhold(\"RIGHT+B\", 66)"
+      }
+    ],
+    "expected": {
+      "start": "a30a7551139ef41396399886dc9c549cd989c4fee017c2e2470ee26f6d713338",
+      "endpoints": [
+        "0723c6b5b890b36a02c8673791dfbe50a6c868cfaefe04e7c6b15b007b9a982d",
+        "3b184d01ea50d6fb50b54ac85ae760057015f74ec6e701e0ff72b97a95a24d5e"
+      ]
+    }
+  },
+  {
+    "encounter": "goomba",
+    "variant": "B",
+    "format": "numeric",
+    "turns": [
+      {
+        "reason": "Approach for 26 frames, then measure closing speed.",
+        "source": "hold(\"RIGHT+B\", 26)"
+      },
+      {
+        "reason": "Close in 22 frames. Tap jump and keep horizontal speed so Mario descends as they meet.",
+        "source": "hold(\"RIGHT+B+A\", 3)\nhold(\"RIGHT+B\", 65)"
+      }
+    ],
+    "expected": {
+      "start": "e113b56098e76bfe8635b49c71c494f5516edb910dcadec70ec9f9978c9b0acb",
+      "endpoints": [
+        "6db18e37061d70981a6213581e1661f348319ce3b97dab9113ace5625cf5f551",
+        "9cd21a0d7909b64e50831b0feca91bc6d3d1a155098ac22255d4659d83501a6c"
+      ]
+    }
+  },
+  {
+    "encounter": "pipe",
+    "variant": "A",
+    "format": "numeric",
+    "turns": [
+      {
+        "reason": "At the wall the plant adds 32 px to the lip. Stay still and check its phase.",
+        "source": "wait(40)"
+      },
+      {
+        "reason": "Still at full extension. Take another reading after 68 frames.",
+        "source": "wait(68)"
+      },
+      {
+        "reason": "Plant is down. Hold a running jump over the pipe and keep moving through the descent.",
+        "source": "hold(\"RIGHT+B+A\", 30)\nhold(\"RIGHT+B\", 120)"
+      },
+      {
+        "rewind": 2,
+        "reason": "The pipe was passed, but we continued into danger before reaching the floor. Rewind to the plant observation."
+      },
+      {
+        "reason": "Use walking speed, brake just beyond the 32 px pipe, and let Mario descend near it.",
+        "source": "hold(\"RIGHT+A\", 33)\nhold(\"RIGHT\", 20)\nhold(\"LEFT\", 11)\nwait(65)"
+      }
+    ],
+    "expected": {
+      "start": "18aa237a052fa279c250330642f243a522178ea523ca3b9245d9dd663a8ddf4b",
+      "endpoints": [
+        "5ff7ca40b98676b05713714122ec4223c271a621214d125433184a8e278af071",
+        "345222e969a0d7cddd7cfd4aee8c8b020e110feaa8676de292508c01b50f63d7",
+        "f798f2a36ddca61558525ac7b5fc260edff052c0e4c3445e4d76c8069cab018b",
+        "76d13d8669f2883e49e2401b3728132eb644fa4c50f83a5527fef3709c4aad25"
+      ]
+    }
+  },
+  {
+    "encounter": "pipe",
+    "variant": "B",
+    "format": "map",
+    "turns": [
+      {
+        "reason": "Wait near the wall for the plant to lower.",
+        "source": "wait(52)"
+      },
+      {
+        "reason": "Plant is retracting and the map shows a landing surface on the far side. Wait for clearance then continue past that surface.",
+        "source": "wait(30)\nhold(\"RIGHT+B+A\", 32)\nhold(\"RIGHT+B\", 84)"
+      },
+      {
+        "reason": "The Koopa is walking on the elevated surface ahead. Jump past it, then release horizontal input to descend.",
+        "source": "hold(\"RIGHT+B\", 5)\nhold(\"RIGHT+B+A\", 14)\nhold(\"RIGHT+B\", 35)\nwait(65)"
+      },
+      {
+        "rewind": 1,
+        "reason": "Overshot along higher surfaces; retry the crossing."
+      },
+      {
+        "reason": "Use walking speed, brake just beyond the 32 px pipe, and let Mario descend near it.",
+        "source": "wait(30)\nhold(\"RIGHT+A\", 33)\nhold(\"RIGHT\", 20)\nhold(\"LEFT\", 11)\nwait(65)"
+      }
+    ],
+    "expected": {
+      "start": "bcff6d6c40fc60ea4e91c37ed895f0eb01fde2db0a1d369819f8dc1ed1a43e11",
+      "endpoints": [
+        "be3800605342468aa2b6f97c14945636ffb121755ab79de0a2adb4970279d1f1",
+        "a90f6d5f733ebcd0ac7f36fa6b8cfeeaae213dba446514699272268f40573170",
+        "f59d066ecdf42c78da6c7e5c2821ace66e776d8142ddb5c7082913cb38190a99",
+        "40c15c4321e5d29f5b5e66bfb5737502d37303c0f098acb327f269286376beb4"
+      ]
+    }
+  },
+  {
+    "encounter": "gap",
+    "variant": "A",
+    "format": "map",
+    "turns": [
+      {
+        "reason": "At 2.5 px/frame, 12 frames leave room before the edge. Hold jump to cross onto the lower bank.",
+        "source": "hold(\"RIGHT+B\", 12)\nhold(\"RIGHT+B+A\", 33)\nhold(\"RIGHT+B\", 40)"
+      }
+    ],
+    "expected": {
+      "start": "4fc3417229de2ae78c3d7effb50db94666c7931d60914c6ee9f7f40096c52806",
+      "endpoints": [
+        "89e5accb371f3030ba3e510b05eb65c2365ced673c9d7e1ea66582b1f056c008"
+      ]
+    }
+  },
+  {
+    "encounter": "gap",
+    "variant": "B",
+    "format": "numeric",
+    "turns": [
+      {
+        "reason": "Positive velocity despite facing left. Accelerate across most of the 31 px runway before launching.",
+        "source": "hold(\"RIGHT+B\", 13)\nhold(\"RIGHT+B+A\", 33)\nhold(\"RIGHT+B\", 40)"
+      }
+    ],
+    "expected": {
+      "start": "3f5245c378f2180cfd85ea21b36d63e7bb8663e49a76b3fe6d97f7099a0c7a54",
+      "endpoints": [
+        "e4ed59acbbd1b5b7c1a6b837b23f43bdc5ce1f831cc2b12f6db53313c79e395f"
+      ]
+    }
+  }
+]

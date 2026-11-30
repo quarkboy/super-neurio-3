@@ -7,7 +7,7 @@ import {
 import { createHash, randomUUID } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { payloadHash } from "./smb3.ts";
-import { moveInstructions } from "./bridges.ts";
+import { moveInstructions, padQuestions } from "./bridges.ts";
 
 const hash = (data) => createHash("sha256").update(data).digest("hex");
 function revision(dir) {
@@ -51,6 +51,7 @@ export class DecisionTrace {
           readFileSync(new URL("./smb3.ts", import.meta.url)),
         ),
         promptSha256: hash(moveInstructions),
+        ...(settings.controls === "buttons" && { padQuestionsSha256: hash(JSON.stringify(padQuestions)) }),
         replay: this.replay,
         settings,
       },

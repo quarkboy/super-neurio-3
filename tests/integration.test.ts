@@ -8,8 +8,38 @@ import { spawn } from "node:child_process";
 import { setTimeout as sleep } from "node:timers/promises";
 import { WebSocketServer } from "ws";
 import { batch, step } from "../scripts/batch.ts";
-import { moves } from "../service/smb3.ts";
-import { jevChoice } from "../service/bridges.ts";
+import { heldMoves, moves } from "../service/smb3.ts";
+import { jevChoice, padQuestions } from "../service/bridges.ts";
+import { liveDecisionTiming } from "../service/policy.ts";
+
+test("the live decision horizon accounts for cadence and a pending reply", () => {
+  const estimate = (ms, frames) =>
+    liveDecisionTiming(ms, frames).estimatedFramesFromNowToReplacementForInterruptibleMove;
+  assert.equal(estimate(250, 9), 24);
+  assert.equal(estimate(500, 9), 39);
+  assert.equal(estimate(250, 20), 40);
+  assert.equal(estimate(250, null), undefined);
+});
+
+test("the two Jev answers select a controller chord from the same menu in every playable scene", async (t) => {
+  const state = { mode: "level", phase: "level-play", grounded: true };
+  const choices = heldMoves(state, 45);
+  assert.deepEqual(choices, heldMoves({ ...state, grounded: false, floorGap: {} }, 45));
+  for (const direction of Object.keys(padQuestions.direction.criteria))
+    for (const jump of Object.keys(padQuestions.jump.criteria))
+      assert.ok(choices[direction + "_" + jump]);
+  const answers = { direction: { choice: "right" }, jump: { choice: "hold" } };
+  t.mock.method(globalThis, "fetch", async (_url, request) => {
+    assert.deepEqual(JSON.parse(request.body).questions, padQuestions);
+    return Response.json({ model: "test", answers });
+  });
+  let recorded;
+  const pick = () => jevChoice(state, {}, AbortSignal.timeout(1000), meta => recorded = meta, padQuestions);
+  assert.equal(await pick(), "right_hold");
+  assert.deepEqual(recorded.answers, answers);
+  answers.jump.choice = "unavailable";
+  await assert.rejects(pick, /unknown jump/);
+});
 
 test("practice state reproduces three different controller outcomes", async () => {
   const load = { op: "load", slot: "world1" };
@@ -51,6 +81,8 @@ test("Jev sends a typed Choice and rejects an unoffered answer", async (t) => {
     const req = JSON.parse(opt.body);
     assert.deepEqual(req.questions.move.criteria, options);
     assert.equal(req.state.order, "Try running");
+    assert.equal(req.assets, undefined);
+    assert.equal(opt.headers["TypeSafe-Danger-Zone-Images"], undefined);
     return Response.json({ answers: { move: { choice } } });
   });
   assert.equal(
@@ -65,6 +97,20 @@ test("Jev sends a typed Choice and rejects an unoffered answer", async (t) => {
   await assert.rejects(
     jevChoice({ order: "Try running" }, options, new AbortController().signal),
   );
+});
+
+test("an image choice references one JPEG in the provider state", async (t) => {
+  const image = Buffer.from([0xff, 0xd8, 0xff, 0xd9]);
+  t.mock.method(globalThis, "fetch", async (_url, opt) => {
+    const { state, assets } = JSON.parse(opt.body);
+    assert.equal(opt.headers["TypeSafe-Danger-Zone-Images"], "true");
+    assert.deepEqual(Object.keys(assets), [state.screen]);
+    assert.deepEqual(assets[state.screen], {
+      type: "image", format: "jpg", data_base64: image.toString("base64"),
+    });
+    return Response.json({ answers: { move: { choice: "wait" } } });
+  });
+  assert.equal(await jevChoice({}, { wait: "Wait" }, undefined, undefined, undefined, image), "wait");
 });
 
 test("real host, console and Neuro protocol work together", async (t) => {
@@ -186,6 +232,9 @@ test("real host, console and Neuro protocol work together", async (t) => {
     ),
   );
   const log = entries();
+  const timed = log.find(e => e.type === "request" && e.observation.order === "Delayed choice");
+  assert.equal(timed.observation.timing.minimumRequestIntervalMs, 250);
+  assert.match(timed.options.run_right, /30 frames.*replaceable/);
   assert.ok(
     log.some(
       (e) =>

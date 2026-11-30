@@ -1,4 +1,47 @@
 import test from "node:test";
+import { courseCleared } from "../scripts/script-starts.ts";
+
+test("1-2 requires its own new card and completed panel while retaining the 1-1 card", () => {
+  const entrance = {
+    lives: 4,
+    firstCard: 1,
+    secondCard: 0,
+    secondPanelColumn: 0,
+  };
+  const award = {
+    entered12: true,
+    tileset: 3,
+    endCardFlag: 128,
+    secondCard: 2,
+  };
+  const map = {
+    world: 1,
+    lives: 4,
+    tileset: 0,
+    renderer: 192,
+    mapOperation: 13,
+    mapTravel: 0,
+    mapX: 128,
+    mapY: 32,
+    mapTile: 0,
+    firstCard: 1,
+    secondCard: 2,
+    secondPanelColumn: 128,
+  };
+  const passed = (m = map, e = entrance, a = award) =>
+    courseCleared("course-1-2", m, e, a);
+  assert.ok(passed());
+  for (const change of [
+    { mapX: 64 },
+    { mapTravel: 1 },
+    { secondPanelColumn: 0 },
+    { secondCard: 3 },
+    { firstCard: 0 },
+  ])
+    assert.equal(passed({ ...map, ...change }), false);
+  assert.equal(passed(map, { ...entrance, secondCard: 2 }), false);
+  assert.equal(passed(map, entrance, { ...award, entered12: false }), false);
+});
 import assert from "node:assert/strict";
 import { batch, step } from "../scripts/batch.ts";
 import { fixtures, evidence } from "../scripts/fixtures.ts";

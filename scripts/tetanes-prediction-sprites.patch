@@ -1,0 +1,108 @@
+--- a/tetanes-core/src/ppu.rs
++++ b/tetanes-core/src/ppu.rs
+@@ -203,6 +203,12 @@
+     /// Visible dots advanced without executing the pixel and fetch pipeline.
+     #[serde(skip)]
+     pub prediction_skipped_dots: u64,
++    // Bit i is set when OAM sprite i covers the scanline. Only Y and height
++    // affect membership. Fetch tile/attributes/X from current OAM on use.
++    #[serde(skip)]
++    prediction_sprite_lines: Option<Box<[u64; 240]>>,
++    #[serde(skip)]
++    prediction_sprite_height: u16,
+ 
+     /// Scanline is visible. *Derived* from `scanline`; recomputed once per scanline so the
+     /// per-dot paths test a bool instead of a range. Writing it does not move the PPU.
+@@ -553,6 +559,8 @@
+             skip_rendering: false,
+             prediction_clock: false,
+             prediction_skipped_dots: 0,
++            prediction_sprite_lines: None,
++            prediction_sprite_height: 0,
+             reset_signal: false,
+             emulate_warmup: false,
+         };
+@@ -880,24 +888,45 @@
+     }
+ 
+     fn prediction_evaluate_sprites(&mut self) {
++        let lines = self
++            .prediction_sprite_lines
++            .get_or_insert_with(|| Box::new([0; 240]));
++        if self.prediction_sprite_height != self.ctrl_spr_height {
++            lines.fill(0);
++            for (index, sprite) in self.oamdata.chunks_exact(4).enumerate() {
++                let y = usize::from(sprite[0]);
++                if y >= lines.len() {
++                    continue;
++                }
++                let end = (y + usize::from(self.ctrl_spr_height)).min(lines.len());
++                for line in &mut lines[y..end] {
++                    *line |= 1 << index;
++                }
++            }
++            self.prediction_sprite_height = self.ctrl_spr_height;
++        }
++        let mut sprites = lines[usize::from(self.scanline)];
+         self.secondary_oamdata = ConstArray::filled(0xff);
+         self.spr_count = 0;
+-        self.spr_zero_visible = false;
+-        for sprite in 0..64 {
+-            let start = sprite * 4;
+-            let y = u16::from(self.oamdata[start]);
+-            if !(y..y + self.ctrl_spr_height).contains(&self.scanline) {
+-                continue;
+-            }
+-            if self.spr_count == 8 {
+-                self.set_spr_overflow(true);
+-                break;
+-            }
++        self.spr_zero_visible = sprites & 1 != 0;
++        while sprites != 0 && self.spr_count < 8 {
++            let start = sprites.trailing_zeros() as usize * 4;
++            sprites &= sprites - 1;
+             let dest = usize::from(self.spr_count) * 4;
+             self.secondary_oamdata[dest..dest + 4].copy_from_slice(&self.oamdata[start..start + 4]);
+-            self.spr_zero_visible |= sprite == 0;
+             self.spr_count += 1;
+         }
++        if sprites != 0 {
++            self.set_spr_overflow(true);
++        }
++    }
++
++    #[inline]
++    fn store_oam(&mut self, addr: usize, val: u8) {
++        if addr & 3 == 0 && self.oamdata[addr] != val {
++            self.prediction_sprite_height = 0;
++        }
++        self.oamdata[addr] = val;
+     }
+ 
+     fn oam_eval_cycle(&mut self) {
+@@ -1308,7 +1337,7 @@
+                 // Bits 2-4 of sprite attr (byte 2) are unimplemented and always read back as 0
+                 val &= 0xE3;
+             }
+-            self.oamdata[self.oamaddr as usize] = val;
++            self.store_oam(usize::from(self.oamaddr), val);
+             self.oamaddr = self.oamaddr.wrapping_add(1);
+         }
+     }
+@@ -1424,6 +1453,7 @@
+         if kind == ResetKind::Hard {
+             self.oamaddr = 0x0000;
+             self.oamdata = ConstArray::new();
++            self.prediction_sprite_height = 0;
+         } else {
+             self.reset_signal = self.emulate_warmup;
+         }
+@@ -1690,7 +1720,7 @@
+                 // starting at OAMADDR & 0xF8 are copied to the first eight bytes of OAM
+                 let addr = (self.ppu.cycle as usize) - 1;
+                 let oamindex = (self.ppu.oamaddr as usize & 0xF8) + addr;
+-                self.ppu.oamdata[addr] = self.ppu.oamdata[oamindex];
++                self.ppu.store_oam(addr, self.ppu.oamdata[oamindex]);
+             }
+         } else if self.ppu.cycle <= cycle::SPR_FETCH_END {
+             if self.ppu.mask_prev_rendering_enabled && self.ppu.cycle == cycle::SPR_FETCH_START {

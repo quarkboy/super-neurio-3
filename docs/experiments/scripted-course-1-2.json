@@ -1,0 +1,178 @@
+[
+  {
+    "encounter": "course-1-2",
+    "variant": "A",
+    "format": "map",
+    "cadence": "variable",
+    "forgiving": true,
+    "turns": [
+      {
+        "source": "hold(\"RIGHT+B\", 48)\nhold(\"RIGHT+B+A\", 26)\nhold(\"RIGHT+B\", 34)",
+        "reason": "Build speed and jump onto the rising hillside."
+      },
+      {
+        "source": "hold(\"RIGHT+B+A\", 29)\nhold(\"RIGHT+B\", 38)",
+        "reason": "Cross the next set of rising steps and inspect the taller solid at the crest."
+      },
+      {
+        "source": "hold(\"RIGHT+B+A\", 22)\nhold(\"RIGHT+B\", 50)",
+        "reason": "Leap from the crest to pass above the Goomba at the bottom."
+      },
+      {
+        "source": "hold(\"RIGHT+B+A\", 29)\nhold(\"RIGHT+B\", 41)",
+        "reason": "Jump from the little block onto the overhead structure and cross the break underneath it."
+      },
+      {
+        "source": "hold(\"RIGHT+B\", 46)",
+        "reason": "Drop to the lower ground and check for enemies."
+      },
+      {
+        "source": "hold(\"RIGHT+B\", 8)\nhold(\"RIGHT+B+A\", 30)\nhold(\"RIGHT+B\", 34)",
+        "reason": "Use a sustained jump up the hill and over the approaching Paragoomba."
+      },
+      {
+        "source": "hold(\"RIGHT+B+A\", 25)\nhold(\"RIGHT+B\", 59)",
+        "reason": "Vault the 32-pixel obstruction and follow the slope down."
+      },
+      {
+        "source": "hold(\"RIGHT+B\", 57)",
+        "reason": "Stay on the floor below the elevated blocks and the fire plant."
+      },
+      {
+        "source": "hold(\"RIGHT+B+A\", 34)\nhold(\"RIGHT+B\", 26)",
+        "reason": "Get above the low Goomba and climb the steep face while the second Goomba is higher up."
+      },
+      {
+        "rewind": 8,
+        "reason": "Use a low jump over the lower Goomba to stay beneath the higher one."
+      },
+      {
+        "source": "hold(\"RIGHT+B+A\", 3)\nhold(\"RIGHT+B\", 31)",
+        "reason": "Tap jump and inspect the terrain beneath the higher Goomba."
+      },
+      {
+        "source": "hold(\"RIGHT+B\", 26)\nhold(\"RIGHT+B+A\", 28)\nhold(\"RIGHT+B\", 44)",
+        "reason": "Let the high Goomba move left, then jump up the hill."
+      },
+      {
+        "rewind": 8,
+        "reason": "Brake before the pair. Let both walkers descend to change their spacing."
+      },
+      {
+        "source": "hold(\"LEFT+A\", 12)\nhold(\"LEFT\", 10)\nhold(\"RIGHT+B\", 11)",
+        "reason": "Jump to avoid the lower enemy but shed forward speed before meeting the upper one."
+      },
+      {
+        "source": "hold(\"LEFT\", 9)\nhold(\"A+LEFT\", 16)\nhold(\"RIGHT+B\", 21)",
+        "reason": "Land to the left of the falling walker and launch almost vertically to gain height."
+      },
+      {
+        "source": "hold(\"RIGHT+B\", 21)",
+        "reason": "Move right through the landing and set up against the hill face."
+      },
+      {
+        "source": "hold(\"RIGHT+B\", 20)\nhold(\"RIGHT+B+A\", 36)\nhold(\"RIGHT+B\", 42)",
+        "reason": "Let the stomp bounce finish, then take a full jump up the hill."
+      },
+      {
+        "source": "hold(\"RIGHT+B\", 74)",
+        "reason": "Run down the far slope underneath the floating blocks."
+      },
+      {
+        "rewind": 15,
+        "reason": "Stay high by jumping from the crest to pass above the Paragoomba."
+      },
+      {
+        "source": "hold(\"RIGHT+B+A\", 27)\nhold(\"RIGHT+B\", 47)",
+        "reason": "Cross high over the enemy and land on the next slope."
+      },
+      {
+        "source": "hold(\"RIGHT+B\", 15)\nhold(\"RIGHT+B+A\", 25)\nhold(\"RIGHT+B\", 54)",
+        "reason": "Jump from the downhill lip over the lower Goomba."
+      },
+      {
+        "source": "hold(\"RIGHT+B\", 21)",
+        "reason": "Land and build speed while checking the near edge of the next opening."
+      },
+      {
+        "source": "hold(\"RIGHT+B\", 6)\nhold(\"RIGHT+B+A\", 28)\nhold(\"RIGHT+B\", 38)",
+        "reason": "Jump from the last solid tile across the 32-pixel hole and toward the pipe."
+      },
+      {
+        "source": "hold(\"RIGHT+B\", 26)",
+        "reason": "Let the bounce finish against the pipe, checking its plant before jumping."
+      },
+      {
+        "source": "wait(65)",
+        "reason": "Wait for the plant origin to drop back to the 32-pixel lip."
+      },
+      {
+        "source": "wait(62)",
+        "reason": "Inspect again once the visible fire plant has had more time to retract."
+      },
+      {
+        "source": "hold(\"RIGHT+B+A\", 30)\nhold(\"RIGHT+B\", 55)",
+        "reason": "Cross the retracted pipe onto the uphill ground."
+      },
+      {
+        "source": "hold(\"RIGHT+B+A\", 26)\nhold(\"RIGHT+B\", 64)",
+        "reason": "Get over the obstruction at the crest and keep moving downhill."
+      },
+      {
+        "source": "hold(\"RIGHT+B\", 42)",
+        "reason": "Descend the empty hill to reveal the next screen."
+      },
+      {
+        "source": "hold(\"RIGHT+B+A\", 35)\nhold(\"RIGHT+B\", 37)",
+        "reason": "Make a full arc across the approaching winged enemy."
+      },
+      {
+        "source": "hold(\"LEFT+A\", 21)\nhold(\"A\", 19)\nwait(41)",
+        "reason": "Jump now while braking so Mario rises through the card."
+      },
+      {
+        "source": "hold(\"LEFT\", 52)",
+        "reason": "Walk back toward the card from the right at low speed."
+      },
+      {
+        "source": "hold(\"LEFT\", 5)\nhold(\"RIGHT\", 10)\nhold(\"A\", 35)\nwait(50)",
+        "reason": "Brake under the target and jump straight up for the card."
+      }
+    ],
+    "expected": {
+      "endpoints": [
+        "5ccc4d6a92d9a1aac225abac6580b5491273703b273819a3405b68ffb5c591b9",
+        "a6a77218486b34e6ab6cf9a10ba566812adbc4ac041b80794e1222507722c4a6",
+        "c99c242b3f7bd31a8fe9dc8ee4c68638e725fd85a221747b6cf1da52090a7a85",
+        "101ca84adb15fe0283c1ad7e2ce73800a1bd248054c2cc9d3b2adb97f13058c7",
+        "bf1dcfb60840a1279148e12a8e6410cf983aa366bb45588b306e34b9b0f60eae",
+        "801bedfb875e6aae771db70cb404f3a40e52cf7e7b814364b7060db2358d1458",
+        "3e9eabade5139c9e38e6c25a2dfd7cedef349944089150d51610d34d593a204d",
+        "8763bc5a1648c4e2968c65698178b1329b19ba40c25aca92729ad56b8813c5d9",
+        "84f57ae75b01ecc5cfd09ce81e8dbd3b8d002c15833d87b889f23a1aa9a34680",
+        "7c6e265546a37a57e08036a273754c36f4da9be2e5925860e9c9379050437f39",
+        "da8898ef3edda8316f3e8ce74009c125d6f1b62f2567b33a2d10dea2d05000b6",
+        "88af806d129c802399a7aa7ae661d8cadbd196f4fd448465ee0f255db1782a44",
+        "3be1f465c639603dc501f2993b60737ac2d5e3280226c919be71eded981b0507",
+        "2ab1e09b8cfec68ef897d0fe96d86a161e7bdd91bce1233365825a38178b126a",
+        "6a2d172cb8a79e546e969bb25678732d3e388cef5f0c85da3336ca14ff3a26fb",
+        "0a55c4dd422f1e50497011e7eb6d5073f19986a804814ad659b3fca3a2bee50e",
+        "6304ca76f186ae8444d7b42f5cf49ab98de5f6cc7821dc362aca57c42ae6f17d",
+        "ac39c96d47521ab95513342c6676aa3047904f8629816247592c03b37c63d04b",
+        "7bd06310008b3f37bc906416a7a81181d9f59526372feec72a99c8af96655731",
+        "feebcbd7396f62d1267848a972633de25ee5c42486838775db43d1ea26cd8163",
+        "ced49797668fc86f8ffba7701ff35b6a32b925b2ec081c9194b2ebec61bc7ef1",
+        "cdfe43f124dc0f9a884f34479fedac1ef5c759aca3f7dd98c7339460e6384758",
+        "f983e6d5c6eb076989555f35ea1ca673be0aac730a88baa8f38f446c92c3d996",
+        "4c259c49765c7dfddb38aa19d0d962c852d4d97ff8534ec71e7086c8f04571e7",
+        "52a9b9600f4acc5753b6c5520b5152576996f5fb278199acfe87c4f42fb055d0",
+        "31705a53d5fdc055e0005f5d1a018d0d8dfdf0aea895d3c9c16b5d29ea9951e9",
+        "0cc95d42c82e822c56ea4e797862b0d1c0fa1b204e22f266fc51a68a157feee1",
+        "78d5041b87d3fcd5c22db91671b3d0927538b01f178a8aca8ab36452d7df3b22",
+        "b4444875aa3269d3e7617b920428c5daeae0bd17e7a707d01ce18e1d0b9f519f",
+        "beff043b076822cc8f0c0eb9937aed4c5370d3588bb8348e285d797553456ac3"
+      ],
+      "start": "bdaba57cb89b8ba8a9912251cd6225c9e91a67cdd5bd09f11bbeac5b67b696d0"
+    }
+  }
+]

@@ -1,0 +1,67 @@
+import { forcedScroll } from "../service/smb3.ts";
+import { approachState } from "../service/course-loop.ts";
+import { standingDeckLabel } from "../service/course-motor.ts";
+import { openDirectedCourse } from "./directed-course.ts";
+import { enrichQuick, presentMenu, quickMenu } from "./course-decision-menu.ts";
+
+// A miss selects which planner to run. It carries no safety verdict forward.
+export function canSkipQuickReview(miss, groundKey, quick) {
+  if (!groundKey || miss?.key !== groundKey || quick.cachedRoute || quick.considered.follow?.matchedWitness)
+    return false;
+  const {x,feet,camera,cameraY} = quick.from;
+  const age = quick.turn - miss.turn;
+  return age > 0 && age <= 2 && feet === miss.feet && cameraY === miss.cameraY &&
+    Math.abs(x-miss.x) <= 16 && Math.abs(camera-miss.camera) <= 16;
+}
+
+// Run without a pause deadline. Widen the compact search when its first
+// group lacks verified alternatives, then use the full planner if needed.
+export async function openVerifiedCourse(live, probe, stage, options, compact = true) {
+  const session = await openDirectedCourse(live, probe, stage, { ...options, deferLoopGuidance: true });
+  const fullView = session.view;
+  const takeTurn = session.takeTurn;
+  let last, missed;
+  session.view = async () => {
+    if (last?.turn === session.history.length + 1) return last;
+    const start = performance.now(), packet = session.packet;
+    const history = options.previousTurns?.concat(session.history) ?? session.history;
+    let view, searchReview, skippedAfter;
+    if (session.history.length && forcedScroll(packet)) {
+      options.onPreparationPhase?.("quickFollowups");
+      const quick = quickMenu(session, stage, session.history.at(-1));
+      const ground = !Buffer.from(packet.ram,"base64")[0xd8] && !standingDeckLabel(packet);
+      const key = ground && JSON.stringify([quick.attempt, quick.roomKey, quick.entry,
+        quick.shortGoal, approachState(packet)]);
+      const {x,feet,camera,cameraY} = quick.from;
+      if (canSkipQuickReview(missed,key,quick)) {
+        skippedAfter = missed.turn;
+      } else {
+        missed = undefined;
+        await enrichQuick(quick, live, packet, options.samples, Infinity, () => true, true);
+        searchReview = quick.searchReview;
+        presentMenu(quick, packet, [], compact, stage.id, history);
+        if (!quick.noSuggestion) {
+          view = quick;
+          view.preparationSource = "verified follow-ups";
+        } else if (key && searchReview?.checked === searchReview?.available && searchReview?.checked > 0) {
+          missed = {key, turn:quick.turn, x,feet,camera,cameraY};
+        }
+      }
+      options.onPreparationPhase?.("");
+    } else missed = undefined;
+    if (!view) {
+      view = await fullView();
+      if (searchReview) view.searchReview = searchReview;
+      if (skippedAfter) view.quickMissTurn = skippedAfter;
+      presentMenu(view, packet, [], compact, stage.id, history);
+      view.preparationSource = "full";
+    }
+    view.pauseStart = session.pausedAt;
+    view.preparationMs = performance.now() - start;
+    last = session.install(view);
+    return last;
+  };
+  session.takeTurn = (id, view, meta = {}) =>
+    takeTurn(id, view, { ...meta, preparationSource: view.preparationSource });
+  return session;
+}

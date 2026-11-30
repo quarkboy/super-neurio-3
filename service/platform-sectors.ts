@@ -1,0 +1,569 @@
+import { stageTile } from "./stage-routes.ts";
+
+// Immutable cache format. Each edge is tagged for every form that can use it.
+// Suits with the same body size share the flood fill and motion samples.
+export const sectorVersion = 7;
+const AIR = 0,
+  LEDGE = 1,
+  SOLID = 2,
+  BRICK = 3,
+  GRAB = 4;
+const RISE = 5,
+  FALL = 6;
+const ALL = 127,
+  SMALL = 1,
+  TALL = ALL ^ SMALL,
+  TAIL = (1 << 3) | (1 << 5);
+const MAX_X = 352,
+  MAX_UP = 288,
+  MAX_DROP = 256;
+const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
+export type Point = { x: number; feet: number };
+type Platform = { id: string; left: number; right: number; top: number };
+type Edge = {
+  to: string;
+  fromX: number;
+  x: number;
+  y: number;
+  cost: number;
+  forms: number;
+  action: string;
+  shell: boolean;
+  flight: boolean;
+  barriers?: number[];
+};
+type Layer = {
+  height: number;
+  platforms: Platform[];
+  edges: Record<string, Edge[]>;
+  views: Record<string, number[][]>;
+};
+export type SectorData = {
+  cols: number;
+  rows: number;
+  tiles: number[];
+  layers: Layer[];
+};
+
+export function tileMaterials(
+  cart: Buffer,
+  cols: number,
+  rows: number,
+  vertical: boolean,
+  tileset = 0,
+) {
+  const tiles = [];
+  for (let r = 0; r < rows; r++)
+    for (let c = 0; c < cols; c++) {
+      const t = stageTile(cart, c, r, vertical);
+      const up =
+        (tileset === 3 && [0x99, 0x9c, 0x9d, 0xe2, 0xe5, 0xe6].includes(t)) ||
+        (tileset === 14 && [0x25, 0x28, 0x29].includes(t));
+      const down =
+        (tileset === 3 && [0x9b, 0x9e, 0x9f, 0xe4, 0xe7, 0xe8].includes(t)) ||
+        (tileset === 14 && [0x27, 0x2a, 0x2b].includes(t));
+      // Item bricks become spent solid blocks when hit. Only the plain brick
+      // promises a passage. A switch or later tile edit is observed separately.
+      tiles.push(
+        up
+          ? RISE
+          : down
+            ? FALL
+            : t === 0x67
+              ? BRICK
+              : t === 0x32
+                ? GRAB
+                : t >= cart[0x1e98 + (t >> 6)]
+                  ? SOLID
+                  : t >= cart[0x1e94 + (t >> 6)]
+                    ? LEDGE
+                    : AIR,
+      );
+    }
+  return tiles;
+}
+function formViews(edges: Edge[], height: number) {
+  // Compact identical ground-travel views (Super/Fire/Frog/Hammer and
+  // Raccoon/Tanooki). The query selects a precomputed adjacency list.
+  return (height === 16 ? [SMALL] : [1 << 1, 1 << 3]).map((form) =>
+    edges.flatMap((e, i) => (e.forms & form ? [i] : [])),
+  );
+}
+function at(d: SectorData, c: number, r: number) {
+  if (c < 0 || c >= d.cols || r >= d.rows) return SOLID;
+  return r < 0 ? AIR : d.tiles[r * d.cols + c];
+}
+
+// Flood only through cells Mario can occupy while standing. Adjacent air
+// above a gap, or across two stories, cannot join the two standing sectors.
+function standingRow(d: SectorData, row: number, height: number): Platform[] {
+  const open = (c: number) =>
+    row > 0 &&
+    c >= 0 &&
+    c < d.cols &&
+    at(d, c, row) !== AIR &&
+    at(d, c, row - 1) < SOLID &&
+    (height <= 16 || at(d, c, row - 2) < SOLID);
+  const seen = new Uint8Array(d.cols),
+    platforms = [];
+  for (let c = 0; c < d.cols; c++) {
+    if (seen[c] || !open(c)) continue;
+    const queue = [c];
+    seen[c] = 1;
+    let left = c,
+      right = c;
+    for (let i = 0; i < queue.length; i++)
+      for (const next of [queue[i] - 1, queue[i] + 1]) {
+        if (!open(next) || seen[next]) continue;
+        seen[next] = 1;
+        queue.push(next);
+        left = Math.min(left, next);
+        right = Math.max(right, next);
+      }
+    platforms.push({
+      id: row + "/" + left + "/" + right,
+      left: left * 16,
+      right: (right + 1) * 16,
+      top: row * 16,
+    });
+  }
+  return platforms;
+}
+
+function connections(
+  d: SectorData,
+  layer: Layer,
+  a: Platform,
+  b: Platform,
+): Edge[] {
+  const dy = b.top - a.top,
+    gap = Math.max(0, a.left - b.right, b.left - a.right);
+  if (a.id === b.id || gap > MAX_X || dy < -MAX_UP || dy > MAX_DROP) return [];
+  const forms = layer.height === 16 ? SMALL : TALL;
+  const best = new Map<string, Edge>();
+  // A lower shelf can extend underneath this one. A jump aimed at the
+  // nearest point on it would pass through our own floor. Walk past the lip
+  // first, then descend in an unobstructed column above the landing.
+  if (dy > 0) {
+    for (const [fromX,x] of [[a.left+8,a.left-8],[a.right-8,a.right+8]]) {
+      if (x < b.left || x >= b.right || fromX < b.left || fromX >= b.right) continue;
+      const col = Math.floor(x/16);
+      let clear = true;
+      for (let row = Math.floor((a.top-layer.height)/16); row < b.top/16; row++) {
+        const tile = at(d,col,row);
+        if (tile >= SOLID || (tile === LEDGE && row*16 >= a.top)) { clear = false; break; }
+      }
+      if (clear) best.set("walk-off/"+x,{
+        to:b.id, fromX, x, y:b.top, cost:16+dy, forms, action:"drop", shell:false, flight:false,
+      });
+    }
+  }
+  // A tall Mario can remove a ceiling brick from underneath and then jump
+  // through the aperture onto the neighboring intact lip. The destroyed
+  // tile itself cannot be the landing.
+  if (forms === TALL && dy <= -48 && dy >= -82) {
+    const row = b.top >> 4;
+    for (
+      let c = Math.max(a.left, b.left) >> 4;
+      c < Math.min(a.right, b.right) / 16;
+      c++
+    ) {
+      if (at(d, c, row) !== BRICK) continue;
+      let clear = true;
+      for (let r = row + 1; r < a.top / 16; r++)
+        if (at(d, c, r) >= SOLID) {
+          clear = false;
+          break;
+        }
+      if (!clear) continue;
+      for (const neighbor of [c - 1, c + 1]) {
+        const x = neighbor * 16 + 8;
+        if (
+          x < b.left ||
+          x >= b.right ||
+          ![SOLID, LEDGE].includes(at(d, neighbor, row))
+        )
+          continue;
+        best.set("bump/" + c + "/" + neighbor, {
+          to: b.id,
+          fromX: c * 16 + 8,
+          x,
+          y: b.top,
+          cost: Math.abs(dy) + 64,
+          forms: TALL,
+          action: "break the brick from below",
+          shell: false,
+          flight: false,
+          barriers: [row * d.cols + c],
+        });
+      }
+    }
+  }
+  if (Math.abs(dy) === 16) {
+    const right = a.right <= b.right;
+    const fromX = right ? a.right - 8 : a.left + 8,
+      x = right ? b.left + 8 : b.right - 8;
+    if (Math.abs(fromX - x) <= 32) {
+      const required = (x - fromX) * dy < 0 ? RISE : FALL;
+      if (
+        at(d, fromX >> 4, a.top >> 4) === required ||
+        at(d, x >> 4, b.top >> 4) === required
+      )
+        best.set("slope", {
+          to: b.id,
+          fromX,
+          x,
+          y: b.top,
+          cost: Math.hypot(x - fromX, dy),
+          forms,
+          action: "follow the slope",
+          shell: false,
+          flight: false,
+        });
+    }
+  }
+  // Test takeoffs at both lips and beneath the edge of an overlapping shelf.
+  const xs = new Set([a.left + 8, a.right - 8]);
+  for (const offset of [8, 24, 48]) {
+    xs.add(clamp(b.left - offset, a.left + 8, a.right - 8));
+    xs.add(clamp(b.right + offset, a.left + 8, a.right - 8));
+  }
+  for (const start of xs) {
+    const end = clamp(start, b.left + 8, b.right - 8),
+      dx = end - start;
+    for (const apex of [0, 22, 52, 82, Math.max(112, -dy + 32)]) {
+      const flight = apex > 82;
+      if (flight && !(forms & TAIL)) continue;
+      if (
+        !flight &&
+        (dy < -apex ||
+          Math.abs(dx) > Math.min(196, 144 + Math.max(0, dy) * 0.6))
+      )
+        continue;
+      if (!apex && (dy < 0 || (dy > 0 && Math.abs(dx) < 8))) continue;
+      const peak = apex
+        ? Math.sqrt(apex) / (Math.sqrt(apex) + Math.sqrt(apex + dy))
+        : 0;
+      for (const late of apex && Math.abs(dy) >= 32 ? [false, true] : [false]) {
+        const steps = Math.max(
+          2,
+          Math.ceil((Math.abs(dx) + Math.abs(dy) + 2 * apex) / 5),
+        );
+        let previous = a.top,
+          blocked = false,
+          side = false,
+          head = false,
+          lift = false;
+        const bricks = new Set<number>();
+        for (let s = 1; s <= steps && !blocked; s++) {
+          const t = s / steps,
+            x = start + dx * (late ? t * t : t);
+          const feet = apex
+            ? a.top - apex + apex * (1 - t / peak) ** 2
+            : a.top + dy * t * t;
+          const c = Math.floor(x / 16);
+          // Descending through an intermediate one-way platform lands there.
+          if (feet > previous) {
+            const row = Math.ceil((previous - 0.001) / 16);
+            if (row * 16 < feet - 0.01 && at(d, c, row) === LEDGE) {
+              blocked = true;
+              break;
+            }
+          }
+          if (!apex && !dy && at(d, c, Math.floor(feet / 16)) === AIR) {
+            blocked = true;
+            break;
+          }
+          for (const col of [
+            Math.floor((x - 4) / 16),
+            Math.floor((x + 4) / 16),
+          ]) {
+            for (
+              let row = Math.floor((feet - layer.height + 1) / 16);
+              row <= Math.floor((feet - 1) / 16);
+              row++
+            ) {
+              const tile = at(d, col, row);
+              if (tile < SOLID) continue;
+              if (tile === SOLID || tile === RISE || tile === FALL) {
+                blocked = true;
+                break;
+              }
+              const cell = row * d.cols + col;
+              if (bricks.has(cell)) continue;
+              bricks.add(cell);
+              if (tile === GRAB) {
+                lift = true;
+                continue;
+              }
+              if (
+                feet < previous &&
+                previous - layer.height >= (row + 1) * 16 - 6
+              )
+                head = true;
+              else if (Math.abs((row + 1) * 16 - feet) <= 18) side = true;
+              else {
+                blocked = true;
+                break;
+              }
+            }
+            if (blocked) break;
+          }
+          previous = feet;
+        }
+        if (blocked) continue;
+        const add = (usable: number, action: string, shell = false) => {
+          usable &= forms;
+          if (flight) usable &= TAIL;
+          if (!usable) return;
+          const cost =
+            Math.hypot(dx, dy) +
+            (flight ? 72 : apex ? 16 : 0) +
+            bricks.size * 48;
+          const edge = {
+            to: b.id,
+            fromX: start,
+            x: end,
+            y: b.top,
+            cost,
+            forms: usable,
+            action,
+            shell,
+            flight,
+            ...(bricks.size ? { barriers: [...bricks] } : {}),
+          };
+          const key = [action, usable, shell, flight].join("/");
+          if (!best.has(key) || cost < best.get(key)!.cost) best.set(key, edge);
+        };
+        if (head && !(forms & TALL)) continue;
+        if (side) {
+          add(TAIL, "tail-swipe the bricks");
+          add(head ? TALL : ALL, "kick a shell through the bricks", true);
+        } else
+          add(
+            head ? TALL : ALL,
+            head
+              ? "break the bricks from below"
+              : lift
+                ? "lift the grab block"
+                : flight
+                  ? "fly"
+                  : apex
+                    ? "jump"
+                    : dy
+                      ? "drop"
+                      : "walk",
+          );
+      }
+    }
+  }
+  return [...best.values()];
+}
+export function buildSectors(
+  cols: number,
+  rows: number,
+  tiles: number[],
+): SectorData {
+  const d: SectorData = { cols, rows, tiles, layers: [] };
+  for (const height of [16, 28]) {
+    const layer: Layer = { height, platforms: [], edges: {}, views: {} };
+    for (let r = 0; r < rows; r++)
+      layer.platforms.push(...standingRow(d, r, height));
+    for (const a of layer.platforms) {
+      layer.edges[a.id] = layer.platforms.flatMap((b) =>
+        connections(d, layer, a, b),
+      );
+      layer.views[a.id] = formViews(layer.edges[a.id], height);
+    }
+    d.layers.push(layer);
+  }
+  return d;
+}
+
+// Immutable disk data stays valid across lives. Rebuild support runs only
+// on affected rows. Also reconsider jumps crossing the edit, even when
+// neither endpoint changed. Such a jump may have been impossible before.
+export function repairSectors(
+  base: SectorData,
+  tiles: number[],
+  changed: number[],
+): SectorData {
+  if (!changed.length) return base;
+  const d = { ...base, tiles, layers: [] as Layer[] };
+  for (const old of base.layers) {
+    const rows = new Set<number>(),
+      dirty = changed.map((i) => ({
+        x: (i % d.cols) * 16,
+        y: Math.floor(i / d.cols) * 16,
+      }));
+    for (const { y } of dirty)
+      for (
+        let r = y / 16;
+        r <= Math.min(d.rows - 1, y / 16 + Math.ceil(old.height / 16));
+        r++
+      )
+        rows.add(r);
+    const platforms = old.platforms.filter((p) => !rows.has(p.top / 16));
+    for (const r of rows) platforms.push(...standingRow(d, r, old.height));
+    const layer: Layer = {
+      height: old.height,
+      platforms,
+      edges: {},
+      views: {},
+    };
+    const oldIds = new Set(old.platforms.map((p) => p.id)),
+      newIds = new Set(platforms.map((p) => p.id));
+    for (const a of platforms) {
+      if (!oldIds.has(a.id)) {
+        layer.edges[a.id] = platforms.flatMap((b) =>
+          connections(d, layer, a, b),
+        );
+        continue;
+      }
+      const recalc = platforms.filter((b) => {
+        if (
+          a.id === b.id ||
+          b.left > a.right + MAX_X ||
+          b.right < a.left - MAX_X ||
+          b.top < a.top - MAX_UP ||
+          b.top > a.top + MAX_DROP
+        )
+          return false;
+        if (!oldIds.has(b.id)) return true;
+        const left = Math.min(a.left, b.left) - 4,
+          right = Math.max(a.right, b.right) + 4;
+        const top =
+          Math.min(a.top, b.top) - (old.height === 16 ? 82 : 112) - old.height;
+        return dirty.some(
+          (q) =>
+            q.x + 16 >= left &&
+            q.x <= right &&
+            q.y + 16 >= top &&
+            q.y <= Math.max(a.top, b.top),
+        );
+      });
+      const oldEdges = old.edges[a.id];
+      if (!recalc.length && oldEdges.every((e) => newIds.has(e.to))) {
+        layer.edges[a.id] = oldEdges;
+        continue;
+      }
+      const targets = new Set(recalc.map((b) => b.id));
+      layer.edges[a.id] = oldEdges
+        .filter((e) => newIds.has(e.to) && !targets.has(e.to))
+        .concat(recalc.flatMap((b) => connections(d, layer, a, b)));
+    }
+    for (const a of platforms)
+      layer.views[a.id] =
+        layer.edges[a.id] === old.edges[a.id]
+          ? old.views[a.id]
+          : formViews(layer.edges[a.id], old.height);
+    d.layers.push(layer);
+  }
+  return d;
+}
+export function nearestPlatform(layer: Layer, p: Point, maxDistance = 80) {
+  let best: Platform | null = null,
+    distance = maxDistance;
+  for (const s of layer.platforms) {
+    const delta =
+      Math.abs(s.top - p.feet) + Math.max(s.left - p.x, p.x - s.right, 0);
+    if (delta < distance) {
+      distance = delta;
+      best = s;
+    }
+  }
+  return best;
+}
+
+// Each slope span has a single nominal top, while feet follow its incline.
+// Prefer the actual sloped tile under the point over a nearby flat lip.
+export function footingPlatform(graph: SectorData, layer: Layer, p: Point, maxDistance = 80) {
+  const col = Math.floor(p.x / 16);
+  for (const row of [Math.floor(p.feet / 16), Math.floor(p.feet / 16) - 1]) {
+    const tile = at(graph, col, row);
+    if (tile !== RISE && tile !== FALL) continue;
+    if (p.feet - row*16 > 16 || p.feet - row*16 >= maxDistance) continue;
+    const span = layer.platforms.find(s => s.top === row*16 && p.x >= s.left && p.x < s.right);
+    if (span) return span;
+  }
+  return nearestPlatform(layer,p,maxDistance);
+}
+
+// States retain the arrival X on a span. Crossing a long flat floor costs
+// distance even though the entire floor belongs to one sector. Euclidean
+// distance to the target is a lower bound on walking and airborne travel.
+export function sectorRoute(
+  d: SectorData,
+  from: Point,
+  target: Point,
+  suit: number,
+  held: boolean,
+  flightReady = false,
+  {allowShellAcquisition = true}: {allowShellAcquisition?: boolean} = {},
+) {
+  const layer = d.layers[suit === 0 ? 0 : 1],
+    start = footingPlatform(d, layer, from),
+    goal = footingPlatform(d, layer, target);
+  if (!start || !goal) return null;
+  const initial = {
+    id: start.id,
+    x: clamp(from.x, start.left + 4, start.right - 4),
+    y: start.top,
+    g: 0,
+    first: null as Edge | null,
+    gate: null as Edge | null,
+  };
+  const queue = [{ ...initial, f: 0 }],
+    costs = new Map<string, number>();
+  let best = Infinity,
+    answer = null;
+  while (queue.length) {
+    queue.sort((a, b) => b.f - a.f);
+    const n = queue.pop()!;
+    if (n.f >= best) break;
+    if (n.g > (costs.get(n.id + "@" + n.x) ?? Infinity)) continue;
+    if (n.id === goal.id) {
+      const total =
+        n.g + Math.abs(n.x - target.x) + Math.abs(n.y - target.feet);
+      if (total < best) {
+        best = total;
+        answer = {
+          cost: total,
+          first: n.first,
+          gate: n.gate,
+          sector: start.id,
+          goal: goal.id,
+        };
+      }
+    }
+    for (const index of layer.views[n.id][suit === 3 || suit === 5 ? 1 : 0]) {
+      const e = layer.edges[n.id][index];
+      if (e.shell && !held && !allowShellAcquisition) continue;
+      if (e.flight && !(n.id === start.id && flightReady)) {
+        const runway = layer.platforms.find((p) => p.id === n.id)!;
+        const length =
+          e.x > e.fromX
+            ? e.fromX - runway.left
+            : e.x < e.fromX
+              ? runway.right - e.fromX
+              : Math.max(e.fromX - runway.left, runway.right - e.fromX);
+        if (length < 144) continue;
+      }
+      const key = e.to + "@" + e.x;
+      const g =
+        n.g + Math.abs(n.x - e.fromX) + e.cost + (e.shell && !held ? 180 : 0);
+      if (g >= (costs.get(key) ?? Infinity)) continue;
+      costs.set(key, g);
+      queue.push({
+        id: e.to,
+        x: e.x,
+        y: e.y,
+        g,
+        first: n.first ?? e,
+        gate: n.gate ?? (e.shell ? e : null),
+        f: g + Math.hypot(target.x - e.x, target.feet - e.y),
+      });
+    }
+  }
+  return answer;
+}

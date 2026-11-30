@@ -1,0 +1,915 @@
+import assert from "node:assert/strict";
+import { earlierHandoffs, trappedHandoff, witnessedEscape, witnessedRelease } from "../service/handoff-safety.ts";
+import {liveMotionPolicy, type LiveMotionPolicy} from "../service/motion-prediction.ts";
+import { createHash } from "node:crypto";
+import {
+  CourseAtlas,
+  collectedPowerup,
+  courseRngSamples,
+  SeenMemory,
+  evasiveJumps,
+  inCourseAnimation,
+  menu,
+  position,
+  roomKey,
+  usedSuspendedDoor,
+  verticalStageRoom,
+  swimManeuvers,
+} from "../service/course-motor.ts";
+import { stageCombat } from "../service/stage-combat.ts";
+import { stageDistances, stageTile } from "../service/stage-routes.ts";
+import { CourseSectorRoutes, gatePickupCheck, readSectors, reachableShell, shellGateKey } from "./course-sectors.ts";
+import { footingPlatform, sectorRoute } from "../service/platform-sectors.ts";
+import { StageRouteAdvisor, searchRoom } from "./search-stage.ts";
+import { CampaignWitness } from "./campaign-trial.ts";
+import { saveFork } from "./encounter-host.ts";
+import { evidence } from "./fixtures.ts";
+import { step } from "./campaign-entrances.ts";
+import type { Stage } from "./campaign-stages.ts";
+import { approachName, approachState, untriedEntrance } from "../service/course-loop.ts";
+import { applyLoopGuidance, presentMenu, rankMenu } from "./course-decision-menu.ts";
+import { chooseStomp, recommendStomp } from "./boss-setups.ts";
+import { forcedScroll } from "../service/smb3.ts";
+import { dryLanding, inQuicksand, sandEscapes } from "../service/quicksand.ts";
+import {brickGoal, roomGoals, routePointVisible, stepGoal, progressRating, targetExitCount, verifiedGoalExit} from "./course-goals.ts";
+
+const digest = (p) =>
+  createHash("sha256").update(p.ram).update(p.cart).digest("hex");
+const location = (p) => `(${p.x}, ${p.feet})`;
+const readyMap = (raw) =>
+  !raw.tileset &&
+  raw.renderer === 0xc0 &&
+  raw.mapOperation === 13 &&
+  !raw.mapTravel;
+
+type ShellSighting = ReturnType<SeenMemory["knownActors"]>[number];
+
+function verticalChoices(p) {
+  const hold = (mask: number, frames: number) =>
+    Array<number>(frames).fill(mask);
+  const moves = [
+    { kind: "wait", masks: hold(0, 20) },
+    { kind: "jump left", masks: [66, ...hold(67, 30)] },
+    { kind: "jump right", masks: [130, ...hold(131, 30)] },
+    { kind: "jump up", masks: [0, ...hold(1, 32)] },
+    { kind: "enter below", masks: hold(32, 32) },
+    { kind: "enter above", masks: [0, ...hold(17, 36)] },
+  ];
+  const r = Buffer.from(p.ram, "base64");
+  moves.push(...evasiveJumps(r));
+  if (r[0x575])
+    moves.push(...swimManeuvers().filter((m) => m.masks.length === 40));
+  return new Map(moves.map((m, i) => ["M" + (i + 1), { ...m, text: m.kind }]));
+}
+
+// Reuse the already-sampled local moves if the short search has no plan.
+// Score only improvements from the present position on the same room map.
+function localRecommendation(p, room, target, entries, forecasts) {
+  if (!target) return null;
+  const distance = target.kind
+    ? (x, feet, _held) => Math.hypot(x - target.x, feet - target.y)
+    : stageDistances(
+        Buffer.from(p.cart, "base64"),
+        room.width / 16,
+        target,
+        room.verticalRows,
+      );
+  const pose = position(p),
+    held = (q) =>
+      Buffer.from(q.ram, "base64").subarray(0x661, 0x666).includes(4);
+  const before = distance(pose.x, pose.feet, held(p));
+  const wantsShell =
+    distance(pose.x, pose.feet, true) < distance(pose.x, pose.feet, false);
+  let best = null;
+  for (const [i, [id, move]] of entries.entries()) {
+    const f = forecasts[i], risk = f?.rng;
+    if (f && (!risk.survived || roomKey(f) !== room.key)) continue;
+    const end = move.estimate?.end ?? position(f),
+      cost = distance(end.x, end.feet, f ? held(f) : held(p));
+    const progress =
+      Number.isFinite(before) && Number.isFinite(cost) ? before - cost : 0;
+    const prerequisite =
+      wantsShell &&
+      (move.brokeBrick || move.pickedUpShell || move.stunnedNewShell);
+    const gain =
+      progress +
+      (prerequisite ? 100 : 0) +
+      (risk?.boss_hits ?? 0) * 40 +
+      (risk?.objectives ?? 0) * 100;
+    if (gain <= 0) continue;
+    const score = !risk ? gain :
+      gain * (risk.survived / risk.samples) -
+      (120 * (risk.samples - risk.survived + risk.damaged)) / risk.samples;
+    if (score > 0 && (!best || score > best.score))
+      best = { id, score, end, prerequisite };
+  }
+  return best;
+}
+
+// The caller owns both batch hosts. Only takeTurn advances the player's host.
+export async function openDirectedCourse(
+  live,
+  probe,
+  stage: Stage,
+  {
+    attempts = 4,
+    startingAttempt = 1,
+    budget = 24,
+    searchMs = 1000,
+    samples = 8,
+    predictMotion = true,
+    motionPolicy = liveMotionPolicy as LiveMotionPolicy,
+    groundSpeedPauses = false,
+    topology = readSectors(stage.id),
+    seen = new SeenMemory(),
+    checkpoint = undefined,
+    deferLoopGuidance = false,
+    onPreparationPhase = undefined as ((name: string) => void) | undefined,
+    log = (_row) => {},
+  } = {},
+) {
+  let p = checkpoint?.packet ?? await live.next({ op: "load", slot: "world1" });
+  let pausedAt = performance.now();
+  let witness = new CampaignWitness(stage, p),
+    advisor = new StageRouteAdvisor();
+  let roomNames = new Map<string, string>();
+  let history = [],
+    deaths: string[] = [];
+  let sectors = topology ? new CourseSectorRoutes(topology) : null;
+  let openedAt = 0;
+  let seekingShellGate: string | null = null;
+  let previousSource: ShellSighting | null = null;
+  let atlas,
+    pending,
+    follow,
+    followEvidence,
+    busy = false,
+    attempt = startingAttempt,
+    frame = 0,
+    outcome = "",
+    won = false;
+  function planningState() {
+    return {advisor, sectors, atlas, seen, seekingShellGate, previousSource, roomNames};
+  }
+  function restorePlanning(s) {
+    ({advisor, sectors, atlas, seen, seekingShellGate, previousSource, roomNames} = s);
+  }
+  if (checkpoint) {
+    restorePlanning(checkpoint.planning);
+    ({witness,history,deaths,follow,followEvidence,attempt,frame,pending} = checkpoint);
+  } else seen.observe(p);
+  const label = (key: string) => {
+    if (!roomNames.has(key)) roomNames.set(key, "room " + (roomNames.size + 1));
+    return roomNames.get(key);
+  };
+  async function view() {
+    if (outcome || busy) throw Error("No decision is open");
+    if (pending) return pending;
+    openedAt = performance.now();
+    onPreparationPhase?.("room");
+    const pose = position(p),
+      key = roomKey(p),
+      ram = Buffer.from(p.ram, "base64");
+    const room = ram[0x3ef]
+      ? verticalStageRoom(p)
+      : (atlas ??= new CourseAtlas([p], Boolean(sectors))).room(p);
+    const boss = stageCombat(p);
+    const searchStart = performance.now();
+    onPreparationPhase?.("route");
+    const state = sectors?.observe(p, room),
+      suit = ram[0xed],
+      held = ram.subarray(0x661, 0x666).includes(4);
+    const flightReady = Boolean(ram[0x56e] || ram[0x3dd] === 127);
+    const fixed =
+      state &&
+      !boss &&
+      !room.autoscroll &&
+      !room.movingPlatforms &&
+      !ram[0x575] &&
+      !inCourseAnimation(p)
+        ? sectors.route(state, pose, suit, held, seen.entrances, flightReady)
+        : null;
+    const edge = fixed?.path.first,
+      gate = fixed?.path.gate;
+    const sectorMs = performance.now() - searchStart;
+    // A new form or opening can bypass one gate while another remains later
+    // in the same room. Only keep searching for the original barrier.
+    const gateKey = shellGateKey(key, gate);
+    if (!gateKey || held || seekingShellGate !== gateKey) {
+      seekingShellGate = null;
+      previousSource = null;
+    }
+    const needShell = gate && (seekingShellGate !== null || Math.abs(gate.fromX - pose.x) < 320);
+    if (needShell && edge?.shell && !held) seekingShellGate = gateKey;
+    const shell =
+      seekingShellGate
+        ? reachableShell(seen.shellSources(key, pose), pose, state.graph, suit, flightReady, gate, previousSource)
+        : null;
+    previousSource = shell?.sighting ?? null;
+    if (shell?.atOrigin) shell.sighting.checkingOrigin = true;
+    const source = shell && shell.name + " " +
+      (shell.visible ? "at " : shell.atOrigin ? "first seen near " : "previously seen near ") + location(shell);
+    let advice = fixed
+      ? null
+      : await advisor.suggest(
+          live,
+          probe,
+          p,
+          room,
+          seen.entrances,
+          budget,
+          budget,
+          undefined,
+          searchStart + searchMs,
+        );
+    const barrier =
+      edge?.shell && held && Math.abs(edge.fromX - pose.x) < 112
+        ? edge.barriers?.find((i) => state.graph.tiles[i] === 3)
+        : undefined;
+    // A shell gate later in the route can be directly overhead on another floor.
+    // Follow the current connection before asking Mario to approach an actor.
+    const approach = shell ? shell.path.first : needShell && !edge?.shell ? edge : null;
+    const ledge =
+      approach && (shell || ["jump", "drop", "walk"].includes(approach.action))
+        ? {
+            name: shell ? "Approach the " + source + " via the platform" : "Reach the approach to the brick passage",
+            kind: "ledge" as const,
+            x: approach.x,
+            y: approach.y,
+          }
+        : null;
+    const resource = ledge ?? (shell
+      ? {
+          name: !shell.visible ? "Look for the " + source : shell.stunned
+            ? "Pick up the shell" : "Stomp the " + shell.name + " and pick up its shell",
+          kind: shell.visible ? "shell" as const : "ledge" as const,
+          x: shell.x,
+          y: shell.feet,
+        }
+      : barrier !== undefined
+        ? {
+            name: "Open the brick passage",
+            kind: "brick" as const,
+            x: (barrier % state.graph.cols) * 16 + 8,
+            y: Math.floor(barrier / state.graph.cols) * 16 + 8,
+          }
+        : null);
+    if (resource) {
+      await saveFork(live, probe, p);
+      const path = await searchRoom(
+        probe,
+        p,
+        room.width / 16,
+        resource,
+        budget,
+        undefined,
+        undefined,
+        seen.entrances,
+        searchStart + searchMs,
+        ledge ? end => footingPlatform(state.graph,state.graph.layers[suit === 0 ? 0 : 1],end)?.id === approach.to : undefined,
+      );
+      if (path && !path.partial)
+        advice = {
+          move: path.plan[0],
+          target: resource,
+          screenGoal:
+            resource.name + " at (" + resource.x + ", " + resource.y + ").",
+        };
+    }
+    const routeSearchMs = Math.round(performance.now() - searchStart);
+    onPreparationPhase?.("menu");
+    const motor = room.verticalRows
+      ? null
+      : await menu(live, p, room, follow, true, seen, samples, false, true, predictMotion, {motionPolicy,groundSpeedPauses});
+    const byId = motor ? new Map(motor.byId) : verticalChoices(p);
+    for (const move of sandEscapes(ram)) byId.set(move.id,move);
+    if (edge?.flight) {
+      const dir = edge.x >= pose.x ? 128 : 64;
+      const masks = flightReady
+        ? Array.from({ length: 8 }, () => [
+            dir | 2,
+            dir | 2,
+            dir | 2,
+            ...Array(5).fill(dir | 3),
+          ]).flat()
+        : Array(72).fill(dir | 2);
+      byId.set("flight", {
+        kind: "flight",
+        masks,
+        text: flightReady
+          ? "Flap toward the next platform."
+          : "Run to build flight speed.",
+      });
+    }
+    if (advice)
+      byId.set("route", {
+        masks: advice.move.masks,
+        kick: advice.move.kick,
+        kind: advice.move.name,
+        text: `${advice.move.name}. This step ends near ${location(advice.move.end)}. Route target: ${advice.target.name} at (${advice.target.x}, ${advice.target.y}).`,
+      });
+
+    // Grouping by landing can drop a specific escape. Keep its actual timing.
+    if (follow?.length && !follow.some(mask => mask & 16)) {
+      const equivalent = [...byId.values()].find(m => m.masks.length === follow.length &&
+        m.masks.every((mask,i) => mask === follow[i]));
+      const move = equivalent ?? {kind:"Continue rehearsed escape", masks:follow,text:"Continue rehearsed escape"};
+      move.continuation = true;
+      move.witness = followEvidence;
+      if (followEvidence?.release) move.kind = move.text = "Continue tested button release";
+      if (followEvidence?.stomp) move.kind = move.text = "Take the planned stomp jump";
+      if (!equivalent) byId.set("follow",move);
+    }
+    // Check conventional door footing on the exact inputs, including overrides.
+    onPreparationPhase?.("doorFooting");
+    const upMoves = [...byId].filter(([, m]) =>
+      m.masks.some((mask) => mask & 16),
+    );
+    if (upMoves.length && room.portals.some((t) => t.name === "door")) {
+      await saveFork(live, probe, p);
+      for (const [id, m] of upMoves) {
+        let before = await probe.next({ op: "load", slot: "practice" });
+        for (const mask of m.masks) {
+          const after = await step(probe, mask, 1);
+          if (usedSuspendedDoor(before, after, mask)) {
+            byId.delete(id);
+            break;
+          }
+          before = after;
+          if (evidence(before).dying) break;
+        }
+      }
+    }
+    // Sample the exact offered durations. A forecast used to form an ordinary
+    // menu item may have stopped early on its representative landing.
+    const entries = [...byId];
+    onPreparationPhase?.("exactRisk");
+    const riskSamples = motor?.effectiveRngSamples ?? courseRngSamples(p, samples);
+    const knownLandings = riskSamples > 1 ? seen.bounds(key) : undefined;
+    const exact = entries.filter(([, m]) => !m.estimate);
+    const batch = exact.length ? await live.next({
+      op: "probe_course",
+      summarize_rng: true,
+      endpoints: "reuse",
+      moves: exact.map(([, m]) => ({
+        masks: m.masks,
+        jump: false,
+        skip_onward: true,
+        rng_samples: riskSamples,
+        ...((m.unseenDir || !m.p) && !m.kick && stage.category !== "bonus" &&
+          {check_next:true, scroll_window:true, prune_resting:true, immediate_evasion:true,
+           known_landing_x:knownLandings && [knownLandings.minX,knownLandings.maxX]}),
+      })),
+    }) : { forecasts: [] };
+    let exactIndex = 0;
+    const forecasts = entries.map(([, m]) => m.estimate ? undefined : batch.forecasts[exactIndex++]);
+    const traps = [];
+    for (const [i,[,move]] of entries.entries()) {
+      const f = forecasts[i];
+      if (!f || f.card || roomKey(f) !== key || move.transition) continue;
+      if (f.follow?.masks?.length) move.follow = witnessedEscape(f);
+      else if (forcedScroll(p) && f.neutral_handoff) move.follow = witnessedRelease(f) ?? move.follow;
+      if (trappedHandoff(f)) move.strandedLanding = true;
+      if (move.strandedLanding && f.rng.survived) traps.push(move);
+    }
+    const targetX = resource?.x ?? advice?.target?.x ?? fixed?.x ?? room.goal?.x ?? pose.x;
+    traps.sort((a,b) => Math.abs((a.end?.x ?? pose.x)-targetX) - Math.abs((b.end?.x ?? pose.x)-targetX));
+    const earlier = await earlierHandoffs(live,traps.slice(0,3),riskSamples,
+      {targetX, known:seen.bounds(key), sameRoom:f => roomKey(f) === key});
+    for (const [index,{move,forecast}] of earlier.entries()) {
+      const id = "earlier"+index;
+      byId.set(id,move);
+      entries.push([id,move]);
+      forecasts.push(forecast);
+    }
+    onPreparationPhase?.("rankingAndPrompt");
+    const orders = {},
+      risks = {},
+      considered = {};
+    for (const [i, [id, m]] of entries.entries()) {
+      if (m.estimate) {
+        considered[id] = { kind: m.kind, category: "predicted", source: "prediction",
+          path: m.estimate.path, end: m.estimate.end };
+        orders[id] = m.text;
+        continue;
+      }
+      const rng = forecasts[i].rng;
+      if (inQuicksand(ram)) m.dryLanding = dryLanding(forecasts[i]);
+      risks[id] = rng;
+      const path = forecasts[i].path,
+        [x, feet] = path.at(-1);
+      considered[id] = {
+        kind: m.kind,
+        camera: position(forecasts[i]).camera,
+        transition: m.transition || roomKey(forecasts[i]) !== key,
+        supported: rng.grounded === rng.samples || forecasts[i].deck,
+        neutralDeath: forecasts[i].neutral_death ?? m.neutralDeath,
+        neutralDamage: forecasts[i].neutral_damage ?? m.neutralDamage,
+        footingChecked: Boolean(m.neutralSafe || m.stableLanding || m.follow?.masks?.length ||
+          forecasts[i].neutral_safe),
+        category:
+          rng.survived === 0 || m.strandedLanding
+            ? "danger"
+            : m.risk === "tested continuation" ? "safe"
+            : id === "route"
+              ? "objective"
+              : (motor?.considered[id]?.category ?? "unknown"),
+        path,
+        end: { x, feet },
+      };
+      orders[id] =
+        m.text +
+        (rng.samples === 1
+          ? ` In one ${m.masks.length}-frame forecast, Mario ${!rng.survived ? "dies" : rng.damaged ? "survives with damage" : "survives without damage"}`
+          : ` Across ${rng.samples} RNG samples for these ${m.masks.length} frames: ${rng.survived} survived, ${rng.damaged} survivors took damage`) +
+        (boss
+          ? `, ${rng.boss_hits} scored a hit, ${rng.objectives} secured a reward`
+          : "") +
+        ".";
+    }
+    const links = room.portals.flatMap((t) =>
+      seen.entrances
+        .destinations(key, t)
+        .map(
+          (dest) =>
+            `${t.name} at (${t.x}, ${t.y}) led to ${label(dest.room)} at ${location(dest)}`,
+        ),
+    );
+    const currentRoom = label(key);
+    const goals = roomGoals(stage, room, pose, seen, boss, fixed ?? advice?.target ?? room.goal);
+    const checkPickup = needShell && !held && gatePickupCheck(state.graph,gate,suit,key,seen);
+    let pickup;
+    if (checkPickup) {
+      for (const [i,[id,move]] of entries.entries()) {
+        const result = checkPickup(forecasts[i],move,considered[id].category);
+        if (result && (!pickup || result.cost < pickup.cost)) pickup = {...result,id};
+      }
+    }
+    const routed = byId.has("route") && considered.route.category !== "danger" && !pickup;
+    const waypoint = fixed
+      ? {
+          name: edge?.action ?? fixed.name,
+          x: edge?.x ?? fixed.x,
+          y: edge?.y ?? fixed.y,
+          kind: "screen",
+        }
+      : null;
+    let local = routed
+      ? null
+      : localRecommendation(
+          p,
+          room,
+          waypoint ?? advisor.targets[0],
+          entries,
+          forecasts,
+        );
+    if (pickup) local = {id:pickup.id, end:considered[pickup.id].end, prerequisite:true};
+    if (fixed && !routed && !pickup) {
+      // Compare sampled endpoints against the cached route, including
+      // prerequisite actions whose endpoint may initially move away.
+      let best = -Infinity;
+      for (const [i, [id, m]] of entries.entries()) {
+        const f = forecasts[i],
+          risk = f?.rng,
+          end = m.estimate?.end ?? position(f),
+          same = !f || roomKey(f) === key;
+        if (m.strandedLanding || (risk && !risk.survived)) continue;
+        if (!same && !f.card) continue;
+        const path = same
+          ? sectorRoute(
+              state.graph,
+              end,
+              shell ?? { x: fixed.x, feet: fixed.y },
+              suit,
+              held,
+              flightReady,
+              { allowShellAcquisition: !shell },
+            )
+          : null;
+        const progress = path ? (shell?.path ?? fixed.path).cost - path.cost : -60;
+        const aim = ledge
+          ? { x: ledge.x, feet: ledge.y }
+          : shell ?? { x: waypoint.x, feet: waypoint.y };
+        const toward =
+          Math.hypot(pose.x - aim.x, pose.feet - aim.feet) -
+          Math.hypot(end.x - aim.x, end.feet - aim.feet);
+        const nextRam = f && Buffer.from(f.ram, "base64"),
+          nextCart = f && Buffer.from(f.cart, "base64");
+        const brokeGate =
+          f && same &&
+          edge?.barriers?.some((cell) => {
+            const tile = stageTile(
+              nextCart,
+              cell % state.graph.cols,
+              Math.floor(cell / state.graph.cols),
+              state.layout.vertical,
+            );
+            return state.graph.tiles[cell] === 3
+              ? tile !== 0x67
+              : tile !== 0x32;
+          });
+        const usefulShell =
+          f && needShell &&
+          (held
+            ? brokeGate
+            : nextRam.subarray(0x661, 0x666).includes(4) || m.stunnedNewShell);
+        const pickup =
+          f && needShell && !held && nextRam.subarray(0x661, 0x666).includes(4);
+        const wastedShell =
+          f && needShell &&
+          held &&
+          !brokeGate &&
+          !nextRam.subarray(0x661, 0x666).includes(4);
+        const score =
+          (f?.card ? 10000 : 0) +
+          (brokeGate ? 400 : pickup ? 340 : usefulShell ? 160 : 0) -
+          (wastedShell ? 220 : 0) +
+          progress +
+          (shell && !ledge ? 1.2 : 0.45) * toward -
+          (risk ? 220 * (risk.samples - risk.survived + risk.damaged) / risk.samples : 0) -
+          (m.risk?.startsWith("dies") || m.strandedLanding ? 200 : 0);
+        if (score > best) {
+          best = score;
+          local = { id, end, prerequisite: usefulShell };
+        }
+      }
+    }
+    let goal =
+      (routed ? advice.screenGoal : null) ??
+      boss?.objective ??
+      (ledge
+        ? "Reach the platform near " + location({ x: ledge.x, feet: ledge.y }) +
+          (shell ? " to approach the " + source + "." : " on the way to the brick passage.")
+        : null) ??
+      (shell
+        ? (!shell.visible ? "Look for the " + shell.name + " previously seen" : shell.stunned
+            ? "Pick up the stunned shell"
+            : "Stomp the shell-bearing enemy") +
+          " near " +
+          location(shell) +
+          " for the brick passage near (" +
+          gate.fromX +
+          ", " +
+          gate.y +
+          ")."
+        : null) ??
+      (fixed
+        ? edge
+          ? (edge.shell && !held
+              ? "Find a shell, then "
+              : edge.flight && !flightReady
+                ? "Build flight speed, then "
+                : "") +
+            edge.action +
+            " toward " +
+            location({ x: edge.x, feet: edge.y }) +
+            "."
+          : "Reach the " +
+            fixed.name +
+            " at (" +
+            fixed.x +
+            ", " +
+            fixed.y +
+            ")."
+        : null) ??
+      (local?.prerequisite
+        ? "Use the shell to open a path through the bricks."
+        : local
+          ? "Advance toward " + location(local.end) + " on this screen."
+          : advisor.targets[0]?.name) ??
+      "Explore this screen for a way forward.";
+    const focus = routed ? advice.target : resource ?? waypoint ?? local?.end;
+    let shortGoal = stepGoal(goal, "platform", focus);
+    if (pickup) {
+      shortGoal = pickup.goal;
+      goal = shortGoal.text;
+    } else if (boss) shortGoal = stepGoal(goal,"combat",boss,boss.name);
+    else if (!ledge && !shell && edge?.barriers && (!edge.shell || held)) {
+      const brick = brickGoal(edge,state.graph,held);
+      if (brick) {shortGoal = brick; goal = brick.text;}
+    } else if (!ledge && shell) shortGoal = stepGoal(goal,"shell",shell,shell.name,!shell.visible);
+    else if (edge?.shell && !held && !shell) {
+      goal = "Find a reachable shell carrier.";
+      shortGoal = stepGoal(goal,"shell");
+    } else if (routed && advice.shortGoal) {
+      shortGoal = advice.shortGoal;
+    } else if (!edge && !resource) {
+      const target = routed ? advice.target : fixed ?? advisor.targets[0];
+      if (target?.name === "goal card") shortGoal = stepGoal(goal,"card",target,"end card");
+      else if (target && /door|pipe|exit/i.test(target.name)) shortGoal = stepGoal(goal,"exit",target,target.name);
+      else if (!focus) shortGoal = stepGoal(goal,"explore");
+    }
+    for (const [i,[id,move]] of entries.entries()) {
+      considered[id].targetExits = targetExitCount(shortGoal,room.portals,risks[id]);
+      considered[id].goalRating = progressRating(shortGoal,pose,considered[id],move,risks[id],forecasts[i],p);
+    }
+    const goalExit = entries.find(([id]) => verifiedGoalExit(considered[id],risks[id]))?.[0];
+    const courseContext = [
+      `Attempt ${attempt}${Number.isFinite(attempts) ? " of " + attempts : ""}. In ${currentRoom}, screen ${1 + Math.max(0, Math.floor(room.verticalRows ? pose.feet / 240 : pose.x / 256))}, at ${location(pose)}. Screen goal: ${goal}`,
+      fixed
+        ? "The platform route leads to the " +
+          fixed.name +
+          " at (" +
+          fixed.x +
+          ", " +
+          fixed.y +
+          ")."
+        : "",
+      goalExit ? "The explorer recommends " + goalExit + " to use the target exit." : routed
+        ? "The explorer recommends route for this decision. You can choose any listed move."
+        : local
+          ? "The explorer recommends " +
+            local.id +
+            (motor?.predictedCandidates ? " from the local moves." : " from the sampled local moves.") +
+            " You can choose any listed move."
+          : "Choose a local move to explore or reposition.",
+      links.length ? "Observed entrances: " + links.join(". ") : "",
+      deaths.length ? "Recent lost lives: " + deaths.slice(-3).join(". ") : "",
+    ]
+      .filter(Boolean)
+      .join("\n");
+    const activePath = shell?.path ?? fixed?.path;
+    const last = history.at(-1);
+    const scrollPoint = forcedScroll(p) && sectors ? sectors.scrollPoint(state,pose,ram,seen,
+      last?.attempt === attempt && last.room === key ? last.shortGoal?.target : null) : null;
+    pending = {
+      scrollPoint,
+      turn: history.length + 1,
+      attempt,
+      hash: digest(p),
+      orders,
+      risks,
+      considered,
+      byId,
+      recommended: goalExit,
+      gatePickup: pickup?.id,
+      ...goals,
+      shortGoal,
+      from: pose,
+      courseContext,
+      scene:
+        motor?.scene ??
+        `Vertical room. Nearby entrances: ${
+          room.portals
+            .filter((t) => Math.abs(t.y - pose.feet) < 240)
+            .map((t) => t.name + " at " + t.x + "," + t.y)
+            .join(", ") || "none"
+        }.`,
+      screenGoal: goal,
+      untriedEntrance: untriedEntrance(room, pose, seen.entrances),
+      prerequisiteHint: !pickup && source && "The brick passage needs a shell. " + source + ".",
+      landingChecks: motor?.landingChecks,
+      candidateCount: motor?.probes ?? 0,
+      predictedCandidates: motor?.predictedCandidates ?? 0,
+      routeSearchMs,
+      sectorMs,
+      fixedRoute: fixed && {
+        objectiveKey: needShell && !held ? gateKey + "/" + (activePath.first?.to ?? activePath.goal) : undefined,
+        target: shell ? source : fixed.name,
+        x: shell?.x ?? fixed.x,
+        y: shell?.feet ?? fixed.y,
+        sector: activePath.sector,
+        next: activePath.first,
+        edits: state.edits,
+        platforms: state.graph.layers[suit === 0 ? 0 : 1].platforms.filter(
+          (s) => s.id === activePath.sector || s.id === activePath.first?.to,
+        ),
+      },
+      preparationMs: Math.round(performance.now() - openedAt),
+    };
+    if (boss?.stompable) {
+      onPreparationPhase?.("stompSetup");
+      pending.bossPhase = boss.phase;
+      const recent = history.slice(-2);
+      const stalled = recent.length === 2 && recent.every(h => h.room === key &&
+        h.attempt === attempt && h.bossPhase === boss.phase && h.inputs.slice(0,h.motionFrames).every(mask => !(mask & 1)));
+      const id = await chooseStomp(live,pending,boss,riskSamples,rankMenu(pending)[0],stalled);
+      if (id) recommendStomp(pending,id);
+      pending.preparationMs = Math.round(performance.now()-openedAt);
+    }
+    if (!deferLoopGuidance) {
+      if (forcedScroll(p) || inQuicksand(ram)) presentMenu(pending,p,[],false,stage.id,history);
+      else applyLoopGuidance(pending, p, history);
+    }
+    onPreparationPhase?.("");
+    return pending;
+  }
+  async function takeTurn(order, v, {plan: _legacyPlan, remember: _legacyNote, ...meta} = {}) {
+    if (
+      busy ||
+      !pending ||
+      v !== pending ||
+      v.hash !== digest(p) ||
+      !v.byId.has(order)
+    )
+      throw Error("Choose a listed move for the current paused turn");
+    const decisionPauseMs = Math.round(performance.now() - openedAt);
+    const start = frame,
+      from = position(p),
+      key = roomKey(p),
+      currentLife = attempt;
+    const choice = v.byId.get(order),
+      inputs: number[] = [];
+    const state = approachState(p);
+    busy = true;
+    pending = null;
+    try {
+      advisor.selected(order === "route");
+      let award = "";
+      let previousRam = Buffer.from(p.ram, "base64");
+      const scrolling = forcedScroll(p);
+      const interrupt = scrolling && choice.pauseOnFooting;
+      const waitTarget = v.shortGoal?.kind === "scroll-wait" && choice.masks.every(mask => mask === 0)
+        ? v.shortGoal.target : null;
+      let fallOrigin = previousRam[0xd8] && history.at(-1)?.attempt === attempt &&
+        history.at(-1)?.room === key ? history.at(-1).approach?.fallOrigin : undefined;
+      const pickups: string[] = [];
+      const advance = async (mask: number, shellSlot?: number) => {
+        const previous = p;
+        p = shellSlot == null ? await step(live, mask, 1) :
+          await live.next({op:"step", mask, frames:1, preview:false, watch_shell_brick:shellSlot});
+        pausedAt = performance.now();
+        const ram = Buffer.from(p.ram, "base64");
+        const pickup = collectedPowerup(previousRam, ram);
+        if (pickup) pickups.push(pickup);
+        previousRam = ram;
+        assert.ok(!usedSuspendedDoor(previous, p, mask));
+        frame++;
+        inputs.push(mask);
+        award = witness.observe(p);
+        if (!witness.dead) seen.observe(p);
+      };
+      const speedStart = choice.targetVx == null ? null : Buffer.from(p.ram,"base64");
+      for (const mask of choice.kick?.masks ?? choice.masks) {
+        const wasAir = previousRam[0xd8] !== 0;
+        const before = p;
+        await advance(mask, choice.kick?.slot);
+        if (award || witness.dead || p.shell_impact) break;
+        if (waitTarget && routePointVisible(waitTarget,position(p))) break;
+        const air = previousRam[0xd8] !== 0;
+        if (scrolling && air !== wasAir) {
+          fallOrigin = air ? {...position(before),action:(mask & 1) ? "jumped" :
+            (mask & 192) ? "steered off the edge" : "coasted off the edge"} : undefined;
+          if (interrupt && (!air || !(mask & 1))) break;
+        }
+        if (speedStart) {
+          const r = Buffer.from(p.ram,"base64");
+          if (r[0xd8] || r.readInt8(0xbd)===choice.targetVx || r[0xed]!==speedStart[0xed] ||
+              r[0x552]>speedStart[0x552] || r[0x571] || roomKey(p)!==key ||
+              !r.subarray(0x661,0x669).equals(speedStart.subarray(0x661,0x669)) ||
+              evasiveJumps(r).length) break;
+        }
+      }
+      const impact = p.shell_impact;
+      const motionFrames = inputs.length;
+      const predictionResult = choice.estimate && {
+        expected: choice.estimate.end,
+        actual: position(p),
+        expectedFrames: choice.estimate.frames,
+        actualFrames: motionFrames,
+      };
+      const attack = choice.stompFollow && roomKey(p) === key && stageCombat(p)?.phase === v.bossPhase
+        ? choice.stompFollow : undefined;
+      const continuation = attack ?? choice.follow;
+      follow = motionFrames === choice.masks.length || motionFrames === choice.forecastFrames ?
+        continuation?.masks : undefined;
+      followEvidence = follow && continuation;
+      for (let n = 0; n < 6000 && !award && !witness.dead; n++) {
+        const raw = evidence(p);
+        if (readyMap(raw) && !witness.wand) break;
+        if (
+          !witness.wand &&
+          !witness.orb &&
+          !witness.encounterPrize &&
+          !inCourseAnimation(p)
+        )
+          break;
+        follow = null;
+        followEvidence = null;
+        await advance(
+          witness.wand && raw.tileset !== 10 && n % 36 === 0 ? 1 : 0,
+        );
+      }
+      const to = position(p),
+        endHash = digest(p);
+      const endRoom = roomKey(p);
+      const approach = {
+        state, endRoom, died: witness.dead,
+        name: approachName(choice, inputs.slice(0, motionFrames)),
+        ...(fallOrigin && {fallOrigin}),
+        objective: v.fixedRoute?.objectiveKey ?? v.fixedRoute?.target,
+        progress: Boolean(award || impact || (endRoom === key && !witness.dead && approachState(p) !== state)),
+      };
+      let result = `Reached ${label(roomKey(p))} at ${location(to)}.`;
+      if (impact) {
+        result = `The kicked shell hit and broke the brick at (${impact[0]}, ${impact[1]}). Mario is at ${location(to)}.`;
+      }
+      if (award) {
+        won = true;
+        outcome = stage.id + " cleared: " + award;
+      } else if (witness.dead) {
+        const loss = `Attempt ${attempt}, ${label(key)}: ${meta.selectedNumber ?? order} (${choice.kind ?? "explorer move"}) from ${location(from)} ended in death at ${location(to)}`;
+        deaths.push(loss);
+        if (attempt === attempts) outcome = loss + ". Final attempt.";
+        else {
+          attempt++;
+          p = await live.next({ op: "load", slot: "world1" });
+          pausedAt = performance.now();
+          witness = new CampaignWitness(stage, p);
+          advisor = new StageRouteAdvisor();
+          sectors?.reset();
+          seekingShellGate = null;
+          seen.beginLife();
+          seen.observe(p);
+          follow = null;
+          followEvidence = null;
+          result = loss + ". Restarted at the entrance.";
+        }
+      } else if (readyMap(evidence(p)))
+        outcome = "Returned to the map without a verified clear.";
+      else if (inCourseAnimation(p)) outcome = "Course transition timed out.";
+      const row = {
+        turn: v.turn,
+        attempt: currentLife,
+        order,
+        ...meta,
+        approach,
+        ...(pickups.length && {pickups}),
+        ...(v.loopGuidance && {loopGuidance: v.loopGuidance}),
+        from,
+        to,
+        room: key,
+        entry: v.entry,
+        screenGoal: v.screenGoal,
+        ...(v.bossPhase != null && {bossPhase:v.bossPhase}),
+        shortGoal: v.shortGoal,
+        roomGoal: v.roomGoal,
+        orders: v.orders,
+        risks: v.risks,
+        considered: v.considered,
+        aim: v.aim,
+        scene: v.scene,
+        courseContext: v.courseContext,
+        preparationMs: v.preparationMs,
+        selectedWitnessMs: 0,
+        landingChecks: v.landingChecks,
+        candidateCount: v.candidateCount,
+        ...(v.searchReview && {searchReview: v.searchReview}),
+        ...(v.quickMissTurn && {quickMissTurn:v.quickMissTurn}),
+        predictedCandidates: v.predictedCandidates,
+        routeSearchMs: v.routeSearchMs,
+        sectorMs: v.sectorMs,
+        fixedRoute: v.fixedRoute,
+        decisionPauseMs,
+        start,
+        motionFrames,
+        ...(predictionResult && { predictionResult }),
+        frames: frame - start,
+        inputs,
+        startHash: v.hash,
+        endHash,
+        nextHash: digest(p),
+        respawned: attempt !== currentLife,
+        outcome: [...pickups, outcome || result].join(" "),
+      };
+      history.push(row);
+      log(row);
+      return row;
+    } finally {
+      busy = false;
+    }
+  }
+  return {
+    view,
+    takeTurn,
+    history,
+    get packet() {return p;},
+    get pausedAt() {return pausedAt;},
+    get attempt() {return attempt;},
+    get continuation() {return follow;},
+    get continuationEvidence() {return followEvidence;},
+    planningState,
+    checkpoint() {
+      return {packet:p, planning:planningState(), witness, history:history.slice(),
+        deaths, follow, followEvidence, attempt, frame, pending};
+    },
+    install(v, planning?) {
+      assert.equal(v.hash, digest(p));
+      assert.equal(v.turn, history.length+1);
+      assert.equal(v.attempt, attempt);
+      if (planning) restorePlanning(planning);
+      pending=v;
+      openedAt=pausedAt;
+      return pending;
+    },
+    get finished() {
+      return Boolean(outcome);
+    },
+    get won() {
+      return won;
+    },
+    get outcome() {
+      return outcome;
+    },
+  };
+}

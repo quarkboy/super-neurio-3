@@ -1,0 +1,31 @@
+hold("RIGHT+B")
+:run
+hold("RIGHT+B", 48)
+:run
+hold("RIGHT+B+A", 14)
+hold("RIGHT+B", 42)
+:run
+:rewind 1
+hold("RIGHT+B", 8)
+hold("RIGHT+B+A", 14)
+hold("RIGHT+B", 65)
+:run
+:rewind 1
+:goal Pass the first Goomba unharmed and land safely beyond it.
+hold("RIGHT+B", 22)
+hold("RIGHT+B+A", 30)
+hold("RIGHT+B", 60)
+:run
+:rewind 1
+wait(65)
+:run
+:rewind 1
+hold("LEFT", 22)
+:run
+wait(75)
+hold("RIGHT+B", 13)
+:run
+hold("RIGHT+B+A", 30)
+hold("RIGHT+B", 50)
+:run
+

@@ -140,7 +140,7 @@ impl Fork {
                 core.set_buttons(mask);
                 core.clock_frame();
                 if core.unsupported != 0 {
-                    return Err("The logic core met hardware it does not model".into());
+                    return Err(core.unsupported_reason());
                 }
                 Ok(())
             }

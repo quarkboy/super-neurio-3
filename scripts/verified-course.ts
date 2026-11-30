@@ -2,7 +2,7 @@ import { forcedScroll } from "../service/smb3.ts";
 import { approachState } from "../service/course-loop.ts";
 import { standingDeckLabel } from "../service/course-motor.ts";
 import { openDirectedCourse } from "./directed-course.ts";
-import { enrichQuick, presentMenu, quickMenu } from "./course-decision-menu.ts";
+import { bonusMenu, enrichQuick, presentMenu, quickMenu } from "./course-decision-menu.ts";
 
 // A miss selects which planner to run. It carries no safety verdict forward.
 export function canSkipQuickReview(miss, groundKey, quick) {
@@ -26,7 +26,13 @@ export async function openVerifiedCourse(live, probe, stage, options, compact = 
     const start = performance.now(), packet = session.packet;
     const history = options.previousTurns?.concat(session.history) ?? session.history;
     let view, searchReview, skippedAfter;
-    if (session.history.length && forcedScroll(packet)) {
+    // Card and chest rooms take cursor or item inputs, not a platform route.
+    const bonus = bonusMenu(session, stage);
+    if (bonus) {
+      view = bonus;
+      view.preparationSource = "bonus";
+      missed = undefined;
+    } else if (session.history.length && forcedScroll(packet)) {
       options.onPreparationPhase?.("quickFollowups");
       const quick = quickMenu(session, stage, session.history.at(-1));
       const ground = !Buffer.from(packet.ram,"base64")[0xd8] && !standingDeckLabel(packet);

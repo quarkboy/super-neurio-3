@@ -42,6 +42,62 @@ To watch Gary use the verified planner, run this from the project root in Fedora
 npm run gary:course -- --stage=2-airship --verified-menu --watch
 ```
 
+## Mock Gary runs
+
+A mock responder stands in for Gary to test the director without a model. It picks menu number 1 with probability X and numbers 2 and 3 with the rest, or picks uniformly at random. Each stage starts from its own map entrance with ten lives in one session, headless, on the verified-menu planner. Run it with `npm run gary:mock -- --world=1 --first=0.9 --lives=10`. [Mock runner](../scripts/mock-gary-world.ts)
+
+| World | Policy | Courses cleared | On the first life | Results |
+|---|---|---|---|---|
+| 1 | X = 90% | 10 of 10 | 9 | [Summary](../run/mock-gary-world1-x90-v2/summary.json) |
+| 1 | Uniform random | 10 of 10 | 6 | [Summary](../run/mock-gary-world1-random/summary.json) |
+| 2 | X = 90% | 12 of 12 | 10 | [Summary](../run/mock-gary-world2-x90/summary.json) |
+| 3 | X = 90% | 12 of 14 | 7 | [Summary](../run/mock-gary-world3-x90/summary.json) |
+| 4 | X = 90% | 10 of 12 | 8 | [Summary](../run/mock-gary-world4-x90/summary.json) |
+| 5 | X = 90% | 16 of 17 | 14 | [Summary](../run/mock-gary-world5-x90/summary.json) |
+| 6 | X = 90% | 14 of 17 | 10 | [Summary](../run/mock-gary-world6-x90/summary.json) |
+| 7 | X = 90% | 6 of 14 | 3 | [Summary](../run/mock-gary-world7-x90/summary.json) |
+| 8 | X = 90% | 6 of 11 | 4 | [Summary](../run/mock-gary-world8-x90/summary.json) |
+
+The table is the first survey, before the fixes below. Worlds 4–8 ran with a 1,000-decision cap per stage, and Worlds 5–8 ran while fixes were being made, so later worlds include some of them.
+
+### Courses the first survey did not clear
+
+“Stuck” means the stage hit the decision cap, usually looping in one place until the timer ran out. “Died out” means all ten lives were lost.
+
+| Stage | Result | What happened | Status |
+|---|---|---|---|
+| 3-4 | Stuck | Looped near x = 975 beside a floorless pond, then timed out. | Fixed: clears on life 1, 3 and 1 across three seeds. |
+| 3-8 | Died out | Ten deaths around the water. | Fixed: clears on the first life. |
+| 4-1 | Stuck | Aimed for a ceiling pipe; never saw the Giant Land exit pipe. | Fixed: clears on the first life. |
+| 4-5 | Stuck | Same exit pipe. | Fixed: clears on the first life. |
+| 5-tower-up | Stuck | Loops through the pipe at x = 464. | Open |
+| 6-2 | Died out | Deaths during autoscroll, last at x ≈ 650. | Open |
+| 6-5 | Stuck | Loops between the pipes at x ≈ 496 and x ≈ 1680. | Open |
+| 6-fort-3 | Stuck | Waits at (144, 176). | Open |
+| 7-1 | Stuck | Vertical pipe maze; stalls near the bottom. | Open |
+| 7-2 | Stuck | Loops near x = 1240. | Open |
+| 7-4 | Died out | Deaths in the second, underwater room. | Open |
+| 7-5 | Stuck | Loops through the pipe at x = 800. | Open |
+| 7-6 | Stuck | Vertical room with screen wrap. | Open |
+| 7-7 | Stuck | Loops near x = 1850. | Open |
+| 7-8 | Died out | Deaths near x = 2750. | Open |
+| 7-fort-1 | Stuck | Wanders between x = 500 and x = 1250. | Open |
+| 8-airship, 8-battleship, 8-tank-2 | No verified clear | Reached the end and returned to the map, but the runner did not recognize a clear. | Open |
+| 8-bowser | Stuck | Loops near x = 300. | Open |
+| 8-fort-1 | Stuck | Re-enters the door at x = 560. | Open |
+
+Stages that cleared but used many lives: 3-3 (4), World 3 airship (7, now 1 after a fix), 6-1 (5), 6-7 (7).
+
+### Fixes from the survey
+
+- **Floorless water.** Releasing the buttons in water with no floor is fatal, and no jump can settle there, so every move into such water was rated a trap. The landing check now accepts repeated swim strokes as the continuation. [Landing check](../src/course_probe.rs)
+- **Leaving water quickly.** Short leap-out-of-water moves were added so Mario can leave before a patrolling fish arrives. [Swim moves](../service/course-motor.ts)
+- **Impossible mapped jumps.** When Mario makes no progress on a platform connection for several turns, the director stops following it and asks the explorer for a route. [Director](../scripts/directed-course.ts)
+- **Giant Land exit pipe.** The sideways exit in World 4 uses its own tiles and is now recognized. [Portals](../service/course-motor.ts)
+- **Dropping during autoscroll.** Heading for the edge that leads down to a lower deck now counts as lining up the takeoff. [Scroll goals](../scripts/course-goals.ts)
+
+N-Spade always ends as a lost game because the director does not track the cards. The first World 3 survey showed nearly every death on option 1: the director either recommended a move it had marked fatal or left one first when it had no suggestion.
+
 ## Open milestones
 
 1. Run actual Gary on the updated boss menus and compare her choices with the recommendation-only controls. Track lives, repeated approaches, decisions to clear and menu latency.

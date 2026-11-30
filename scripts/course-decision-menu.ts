@@ -415,6 +415,8 @@ export function bonusMenu(session, stage) {
     });
     suggested = pos.x < 155 ? "right" : "left";
   } else return null;
+  // List the suggestion first, as every other menu does.
+  motions.sort((a, b) => Number(b.id === suggested) - Number(a.id === suggested));
   const byId = new Map(motions.map((m) => [m.id, m]));
   return {
     turn: session.history.length + 1,

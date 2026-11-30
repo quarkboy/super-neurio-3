@@ -56,6 +56,9 @@ export class CampaignWitness {
       const dest = stages.find(v => v.id === pair?.find(id => id !== s.id));
       return dest && col === dest.col && raw.mapY === dest.y ? "paired map exit" : "";
     }
+    if (process.env.COURSE_DEBUG) console.error("WITNESS", s.id, {col, mapY: raw.mapY, wantCol: s.col, wantY: s.y, orb: this.orb,
+      slotObject: s.slot !== undefined ? c[0x1f15+s.slot] : null, inventory: [raw.inventoryCount, this.initial.inventoryCount],
+      flipped: this.virgin && Boolean(c[0x1d00 + s.col] & this.bit), card: this.card, prize: this.encounterPrize});
     if (col !== s.col || raw.mapY !== s.y) return "";
     const flipped = this.virgin && Boolean(c[0x1d00 + s.col] & this.bit);
     if (s.object && c[0x1f15+s.slot!] === 0 && raw.inventoryCount > this.initial.inventoryCount)

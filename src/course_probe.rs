@@ -254,6 +254,44 @@ fn followups(d: &Fork, lanes: usize, known: Option<[i32; 2]>, safe_wait: Option<
     let mut recipes = (if immediate_evasion || threatened { &recipes[..] } else { &recipes[3..] }).to_vec();
     if threatened { recipes.extend(hops); }
     let keep_shell = immediate_evasion && (0..5).any(|slot| d.bus().peek(0x661 + slot) == 4);
+    // Water with no floor kills a released controller, and no jump recipe can
+    // settle there. Repeated swim strokes are the continuation: count one as an
+    // exit when Mario has been in the water and is unharmed after 72 frames.
+    // Strokes at the surface bob him out of the water for a few frames.
+    if d.bus().peek(0x575) != 0 || threatened {
+        for dir in [128u8, 0, 64] {
+            let mut timing = trace.trial("escape", None);
+            let mut probe = d.clone();
+            let mut masks = Vec::with_capacity(72);
+            let mut swam = false;
+            let mut alive = true;
+            for t in 0..72 {
+                let mask = dir | u8::from(t % 8 < 3);
+                let b = probe.bus();
+                let (suit, flash, lost) = (b.peek(0xed), b.peek(0x552), b.peek(0x554));
+                timing.tick(&mut probe, mask)?;
+                masks.push(mask);
+                let b = probe.bus();
+                if b.peek(0xf1) != 0 || b.peek(0x70a) == 0 || took_damage(&probe, suit, flash, lost) {
+                    alive = false;
+                    break;
+                }
+                swam |= b.peek(0x575) != 0;
+            }
+            result.jump_frames += masks.len();
+            result.recipes += 1;
+            if alive && swam {
+                result.exits += 1;
+                if result.masks.is_empty() {
+                    result.x = player_x(&probe);
+                    result.masks = masks;
+                }
+            }
+        }
+        if result.exits > 0 {
+            return Ok(result);
+        }
+    }
     let trial = |&(delay, dir, hold, drive): &(usize, u8, usize, usize)| {
         let mut timing = trace.trial("escape", trace.rows.and_then(|_| recipes.iter().position(|r| *r == (delay, dir, hold, drive))));
         let mut probe = d.clone();

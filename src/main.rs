@@ -576,7 +576,7 @@ impl Host {
                         }
                     }
                     if core.unsupported != 0 {
-                        println!("{}", json!({"error":"The logic core met hardware it does not model"}));
+                        println!("{}", json!({"error":core.unsupported_reason()}));
                     }
                     self.core = Some(core);
                     self.frame += done;

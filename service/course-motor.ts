@@ -22,18 +22,20 @@ export function swimManeuvers() {
   for (const [kind, dir] of [["swim up", 0], ["swim right", 128], ["swim left", 64]] as const)
     for (const n of [5,10]) moves.push({kind, masks: strokes(dir,n,8), jump:false});
   for (const [kind, dir] of [["jump out of water right", 128], ["jump out of water left", 64], ["jump out of water", 0]] as const)
-    for (const n of [8,12]) moves.push({kind, jump:true,
+    // The short run-ups leave the water at once, before a patrolling fish arrives.
+    for (const n of [1,4,8,12]) moves.push({kind, jump:true,
       masks:[...strokes(dir | 16,n,7), ...repeat(dir | 17,24), ...repeat(dir,32)]});
   return moves;
 }
 const ram = (p) => Buffer.from(p.ram, "base64");
 export function bossObjective(p) {
   const r = ram(p);
-  if (r[0x70a] === 10 && r[0x22] === 0) {
-    const slot = r
-      .subarray(0x671, 0x676)
-      .findIndex((id, i) => id === 14 && r[0x661 + i] !== 0);
-    if (slot < 0) return null;
+  // World 8's tanks and ships end in a one-screen deck room with Boom Boom,
+  // not a Koopaling, so an empty search here falls through to the checks below.
+  const slot = r[0x70a] === 10 && r[0x22] === 0
+    ? r.subarray(0x671, 0x676).findIndex((id, i) => id === 14 && r[0x661 + i] !== 0)
+    : -1;
+  if (slot >= 0) {
     const c = Buffer.from(p.cart, "base64"),
       state = r[0x7bd],
       hits = r[0x7f + slot];
@@ -188,7 +190,8 @@ function portalAt(cart: Buffer, tileset: number, col: number, row: number, verti
       x: (col + 1) * 16, y: row * 16 };
   if ((t === 0xb3 || (vertical && t === 0x91)) && stageTile(cart,col+1,row,vertical) === t+1)
     return { name: "transit pipe", x: (col+1)*16, y: row*16 };
-  if (t === 0xb5 || (vertical && t === 0x9e))
+  // Giant Land draws its sideways exit with its own tiles; $BF is the lower mouth tile.
+  if (t === 0xb5 || (vertical && t === 0x9e) || (tileset === 11 && !vertical && t === 0xbf))
     return { name: "side pipe", x: col*16+8, y: (row+1)*16 };
   return null;
 }

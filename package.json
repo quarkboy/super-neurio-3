@@ -27,6 +27,7 @@
     "gary:live": "node --env-file-if-exists=.env scripts/gary-script-live.ts",
     "gary:course": "node --env-file-if-exists=.env scripts/gary-course.ts",
     "gary:worlds": "node scripts/gary-worlds.ts",
+    "gary:mock": "node scripts/mock-gary-world.ts",
     "gary:profile": "node scripts/profile-course-preparation.ts",
     "courses:precompute": "node --env-file-if-exists=.env scripts/precompute-sectors.ts",
     "start": "node --env-file-if-exists=.env service/server.ts",

@@ -114,6 +114,8 @@ pub struct LogicCore {
     strobe: bool,
     /// Accesses or opcodes outside what this core models.
     pub unsupported: u32,
+    /// The first of them: what happened, the program counter, and the address or opcode.
+    pub first_unsupported: Option<(&'static str, u16, u16)>,
 }
 
 impl LogicCore {
@@ -187,6 +189,7 @@ impl LogicCore {
             shift: [0xff; 2],
             strobe: b.input.joypads[0].strobe,
             unsupported: 0,
+            first_unsupported: None,
         };
         // Line 240 dot `cycle`, in a frame that began 240 lines ago.
         core.dots = 1 << 40;
@@ -285,6 +288,7 @@ impl LogicCore {
             a12_low_since: Some(n(34)).filter(|&t| t != NEVER),
             buttons: n(35) as u8, shift: [n(36) as u8, n(37) as u8], strobe: n(38) != 0,
             unsupported: 0,
+            first_unsupported: None,
         };
         if core.event > EV_WRAP || core.dots < core.frame_start {
             return Err("Corrupt logic-core checkpoint".into());
@@ -483,10 +487,28 @@ impl LogicCore {
                 self.shift[port] = (self.shift[port] >> 1) | 0x80;
                 0x40 | bit
             }
+            // Nothing is mapped below cartridge RAM. SMB3's tile lookups can
+            // reach just under $6000; the exact emulator reads zero there.
+            0x4100..=0x5fff => 0,
             _ => {
-                self.unsupported += 1;
+                self.note_unsupported("read", addr);
                 0
             }
+        }
+    }
+
+    #[cold]
+    fn note_unsupported(&mut self, what: &'static str, detail: u16) {
+        self.unsupported += 1;
+        self.first_unsupported.get_or_insert((what, self.pc, detail));
+    }
+
+    pub fn unsupported_reason(&self) -> String {
+        match self.first_unsupported {
+            Some((what, pc, detail)) => format!(
+                "The logic core met hardware it does not model: {what} ${detail:04x} near ${pc:04x} (code {:02x?}, X {:02x} Y {:02x})",
+                (0..6).map(|i| self.peek(pc.wrapping_sub(4).wrapping_add(i))).collect::<Vec<_>>(), self.x, self.y),
+            None => "The logic core met hardware it does not model".into(),
         }
     }
 
@@ -583,7 +605,8 @@ impl LogicCore {
                 }
                 _ => self.irq_enabled = true,
             },
-            _ => self.unsupported += 1,
+            0x4100..=0x5fff => {}
+            _ => self.note_unsupported("write", addr),
         }
     }
 
@@ -1150,7 +1173,7 @@ impl LogicCore {
             }
             0xea => self.tick(2),
             _ => {
-                self.unsupported += 1;
+                self.note_unsupported("opcode", u16::from(op));
                 self.tick(2);
             }
         }

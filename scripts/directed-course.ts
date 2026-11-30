@@ -148,11 +148,19 @@ export async function openDirectedCourse(
     frame = 0,
     outcome = "",
     won = false;
+  // A platform connection the motor has failed to make. The sector graph is
+  // built from terrain alone; water, hidden footing or a missing run-up can
+  // make a mapped jump impossible. After several turns without getting closer
+  // the director stops following that connection and asks the explorer instead.
+  let stalledEdges = new Map<string, {turns: number; best: number}>();
+  let blockedEdges = new Set<string>();
   function planningState() {
-    return {advisor, sectors, atlas, seen, seekingShellGate, previousSource, roomNames};
+    return {advisor, sectors, atlas, seen, seekingShellGate, previousSource, roomNames, stalledEdges, blockedEdges};
   }
   function restorePlanning(s) {
     ({advisor, sectors, atlas, seen, seekingShellGate, previousSource, roomNames} = s);
+    stalledEdges = s.stalledEdges ?? new Map();
+    blockedEdges = s.blockedEdges ?? new Set();
   }
   if (checkpoint) {
     restorePlanning(checkpoint.planning);
@@ -180,7 +188,7 @@ export async function openDirectedCourse(
       suit = ram[0xed],
       held = ram.subarray(0x661, 0x666).includes(4);
     const flightReady = Boolean(ram[0x56e] || ram[0x3dd] === 127);
-    const fixed =
+    let fixed =
       state &&
       !boss &&
       !room.autoscroll &&
@@ -189,6 +197,16 @@ export async function openDirectedCourse(
       !inCourseAnimation(p)
         ? sectors.route(state, pose, suit, held, seen.entrances, flightReady)
         : null;
+    if (fixed?.path.first) {
+      const first = fixed.path.first;
+      const edgeKey = [key, first.action, first.x, first.y].join("/");
+      const distance = Math.hypot(first.x - pose.x, first.y - pose.feet);
+      const record = stalledEdges.get(edgeKey) ?? {turns: 0, best: Infinity};
+      stalledEdges.set(edgeKey, record);
+      if (distance < record.best - 8) Object.assign(record, {turns: 0, best: distance});
+      else if (++record.turns > 6) blockedEdges.add(edgeKey);
+      if (blockedEdges.has(edgeKey)) fixed = null;
+    }
     const edge = fixed?.path.first,
       gate = fixed?.path.gate;
     const sectorMs = performance.now() - searchStart;
@@ -427,6 +445,14 @@ export async function openDirectedCourse(
           : "") +
         ".";
     }
+    if (process.env.COURSE_DEBUG)
+      console.error("COURSE_DEBUG room width " + room.width + " goal " + JSON.stringify(room.goal) + " portals " +
+        JSON.stringify(room.portals?.map(t => [t.name, t.x, t.y])) + " targets " + JSON.stringify(advisor.targets?.map(t => [t.name, t.x, t.y])) +
+        " fixed " + (fixed ? fixed.name + "@" + fixed.x + "," + fixed.y : "none") + "\n" +
+        "COURSE_DEBUG turn " + (history.length + 1) + " advice " + (advice ? advice.move.name + " → " + JSON.stringify(advice.move.end) : "none") +
+        " motor " + (motor ? motor.byId.size : 0) + "\n" + entries.map(([id, m], i) =>
+        `   ${id} ${m.kind} → ${JSON.stringify(considered[id]?.end)} ${considered[id]?.category} risk=${m.risk} stranded=${!!m.strandedLanding} ` +
+        `neutralDeath=${considered[id]?.neutralDeath} rng=${JSON.stringify(forecasts[i]?.rng && {s: forecasts[i].rng.survived, d: forecasts[i].rng.damaged, g: forecasts[i].rng.grounded})} follow=${m.follow?.masks?.length ?? 0} water=${Buffer.from(forecasts[i]?.ram ?? "", "base64")[0x575]}`).join("\n"));
     const links = room.portals.flatMap((t) =>
       seen.entrances
         .destinations(key, t)

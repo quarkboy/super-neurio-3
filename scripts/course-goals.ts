@@ -73,8 +73,10 @@ export function scrollAdvance(goal, from, c) {
 
 export function takeoffGain(goal, from, c) {
   const target = goal?.target;
+  // The takeoff can be a jump up to a higher deck or a walk off an edge to a
+  // lower one. Either way the first move heads for the graph's launch point.
   if (goal?.kind !== "scroll-platform" || !Number.isFinite(target?.launchX) ||
-      from.feet-target.y < 16 || !c.end || Math.abs(c.end.feet-from.feet)>4) return 0;
+      Math.abs(from.feet-target.y) < 16 || !c.end || Math.abs(c.end.feet-from.feet)>4) return 0;
   return Math.abs(from.x-target.launchX)-Math.abs(c.end.x-target.launchX);
 }
 

@@ -330,6 +330,11 @@ export class CourseSectorRoutes {
       layouts = this.atlas.layouts;
     let frontier = null, returnFrontier = null,
       complete = null;
+    // An exit in this room that has never been used and that the platform
+    // graph cannot reach. The graph misses stairs in narrow shafts and other
+    // tight terrain, so such an exit is worth a physical search before Mario
+    // goes back the way he came.
+    let unreachedExit = false;
     while (queue.length) {
       queue.sort((a, b) => b.cost - a.cost);
       const n = queue.pop()!;
@@ -362,7 +367,11 @@ export class CourseSectorRoutes {
       for (const t of this.portals.get(n.id) ?? layout.portals) {
         if (!t.usable) continue;
         const r = test(t.name, t.x, t.y);
-        if (!r) continue;
+        if (!r) {
+          if (n.id === state.id && !n.first && !memory.visits(layout.key,t) && !memory.isArrivalReturn(layout.key,t))
+            unreachedExit = true;
+          continue;
+        }
         const arrivalMouth = memory.isArrivalReturn(layout.key,t);
         if (returning || arrivalMouth) {
           if ((!memory.visits(layout.key,t) || (!n.first && arrivalMouth)) &&
@@ -394,6 +403,6 @@ export class CourseSectorRoutes {
           });
       }
     }
-    return (complete ?? frontier ?? returnFrontier)?.first ?? null;
+    return (complete ?? frontier ?? (unreachedExit ? null : returnFrontier))?.first ?? null;
   }
 }

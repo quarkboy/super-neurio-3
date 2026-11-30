@@ -462,12 +462,13 @@ test("cached course endpoints require the exact executed inputs, seed and live s
       assert.equal(miss.profile.reused_endpoints, 0);
       assert.deepEqual(miss.forecasts, (await probe(move, "off")).forecasts);
     }
-    // A cached seed zero can satisfy only one of the three samples. Once
-    // the batch is retained, all three exact trajectories can be reused.
+    // A lone forecast runs from the live RNG, so its cached endpoint cannot
+    // stand in for any of three seeded samples. Once the sampled batch is
+    // retained, all three trajectories can be reused.
     const three = {...exact, rng_samples:3};
     const partial = await probe(three, "reuse", risk);
     const reference = await probe(three, "off", risk);
-    assert.equal(partial.profile.reused_endpoints,1);
+    assert.equal(partial.profile.reused_endpoints,0);
     assert.deepEqual(partial.forecasts,reference.forecasts);
     await probe(three, "retain", risk);
     const all = await probe(three, "reuse", risk);

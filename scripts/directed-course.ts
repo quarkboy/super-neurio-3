@@ -459,6 +459,23 @@ export async function openDirectedCourse(
           : "") +
         ".";
     }
+    // A move that already killed Mario from this spot on an earlier life is
+    // not offered as safe again, whatever a single forecast says. The forecast
+    // can miss an enemy whose timing or aim it does not sample.
+    for (const row of history) {
+      if (!row.approach?.died || row.room !== key || row.attempt >= attempt || !row.from ||
+          Math.abs(row.from.x - pose.x) > 12 || Math.abs(row.from.feet - pose.feet) > 8) continue;
+      const executed = row.inputs.slice(0, row.motionFrames);
+      if (executed.length < 4) continue;
+      for (const [id, m] of entries) {
+        const masks = m.kick?.masks ?? m.masks;
+        if (!considered[id] || masks.length < executed.length || !executed.every((mask, i) => masks[i] === mask)) continue;
+        considered[id].category = "danger";
+        considered[id].killedOnLife = row.attempt;
+        m.risk = "killed Mario on life " + row.attempt;
+        m.strandedLanding = true;
+      }
+    }
     if (process.env.COURSE_DEBUG)
       console.error("COURSE_DEBUG room width " + room.width + " goal " + JSON.stringify(room.goal) + " portals " +
         JSON.stringify(room.portals?.map(t => [t.name, t.x, t.y])) + " targets " + JSON.stringify(advisor.targets?.map(t => [t.name, t.x, t.y])) +

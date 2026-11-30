@@ -531,14 +531,12 @@ fn onward(d: &Fork, trace: MoveTrace) -> Result<Option<i32>, String> {
     }
     Ok(best)
 }
-// Rocky Wrench ($AD) reads RNG once, for the thrown wrench's starting Y
-// velocity. A lone trajectory keeps the live RNG there and forecasts it exactly.
-fn exact_rng_actor(d: &Fork) -> bool {
-    let b = d.bus();
-    (0..5).any(|i| b.peek(0x661 + i) == 2 && b.peek(0x671 + i) == 0xad)
-}
+// A lone trajectory is forecast exactly, from the live RNG pool and frame
+// counter. Only sampled forecasts are seeded. Seeding a single forecast with
+// a fixed fake phase made it wrong about anything timed by Counter_1, such as
+// Ptooie's spike ball, in the same way on every life.
 fn seed_rng(d: &mut Fork, sample_idx: usize, samples: usize) {
-    if samples <= 1 && exact_rng_actor(d) {
+    if samples <= 1 {
         return;
     }
     // Overwrite SMB3's 10-byte PRNG pool ($0781..=$078A) and the hidden global
@@ -1079,6 +1077,15 @@ pub struct Endpoints {
     samples: HashMap<Vec<u8>, [Option<SampleResult>; 16]>,
 }
 
+// A lone trajectory runs from the live RNG and a sampled one from a generated
+// seed, so the same inputs end differently. Keep their cached results apart.
+fn endpoint_key(samples: usize, masks: &[u8]) -> Vec<u8> {
+    let mut key = Vec::with_capacity(masks.len() + 1);
+    key.push(u8::from(samples > 1));
+    key.extend_from_slice(masks);
+    key
+}
+
 impl Endpoints {
     pub fn clear(&mut self) {
         self.first_seed.clear();
@@ -1118,7 +1125,7 @@ pub fn run(
     let sampled_batch = summarize_rng || moves.iter().all(|m| !m.map && m.rng_samples > 1);
     let reuse: Vec<_> = moves.iter().map(|m| {
         if can_reuse(m) && (m.rng_samples == 1 || sampled_batch) {
-            endpoints.first_seed.get(&m.masks)
+            endpoints.first_seed.get(&endpoint_key(m.rng_samples, &m.masks))
         } else { None }
     }).collect();
     if let Some(p) = profile.as_deref_mut() {
@@ -1132,7 +1139,7 @@ pub fn run(
         let base_inv = inv_count(&base);
         let base_obj = objective_won(&base, base_inv);
         let cached_samples: Vec<_> = moves.iter().map(|m| {
-            if can_reuse(m) { endpoints.samples.get(&m.masks) } else { None }
+            if can_reuse(m) { endpoints.samples.get(&endpoint_key(m.rng_samples, &m.masks)) } else { None }
         }).collect();
         let base_suit = base.bus().peek(0xed);
         let base_flash = base.bus().peek(0x552);
@@ -1280,6 +1287,7 @@ pub fn run(
         }
         for (mi, frames, k, sample) in retained_results {
             let masks = &moves[mi].masks[..frames];
+            let masks = &endpoint_key(moves[mi].rng_samples, masks)[..];
             if let Some(seeds) = endpoints.samples.get_mut(masks) {
                 seeds[k] = Some(sample);
             } else if endpoints.samples.len() < 192 {
@@ -1290,7 +1298,7 @@ pub fn run(
         }
         for (mi, frames, end) in retained_first {
             if endpoints.first_seed.len() < 192 {
-                endpoints.first_seed.entry(moves[mi].masks[..frames].to_vec()).or_insert(end);
+                endpoints.first_seed.entry(endpoint_key(moves[mi].rng_samples, &moves[mi].masks[..frames])).or_insert(end);
             }
         }
 
@@ -1417,7 +1425,7 @@ pub fn run(
                 // Dense menus can arrive in several batches. Overflow falls
                 // back to ordinary simulation on subsequent lookups.
                 if endpoints.first_seed.len() < 192 {
-                    endpoints.first_seed.entry(m.masks[..f.frames].to_vec())
+                    endpoints.first_seed.entry(endpoint_key(m.rng_samples, &m.masks[..f.frames]))
                         .or_insert_with(|| Endpoint { deck, path: f.path.clone(), safe_wait: None });
                 }
             }
@@ -1426,7 +1434,7 @@ pub fn run(
         for (m, f) in moves.iter().zip(&forecasts) {
             if m.rng_samples == 1 && !m.map && !m.jump && !m.pause_on_footing && m.check_next
                 && let Some(wait) = f.measured_wait.or_else(|| f.follow.as_ref().map(|survey| survey.safe_wait))
-                && let Some(end) = endpoints.first_seed.get_mut(&m.masks) {
+                && let Some(end) = endpoints.first_seed.get_mut(&endpoint_key(m.rng_samples, &m.masks)) {
                 end.safe_wait = Some(wait);
             }
         }

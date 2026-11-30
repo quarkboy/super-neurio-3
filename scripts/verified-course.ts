@@ -25,7 +25,7 @@ export async function openVerifiedCourse(live, probe, stage, options, compact = 
     if (last?.turn === session.history.length + 1) return last;
     const start = performance.now(), packet = session.packet;
     const history = options.previousTurns?.concat(session.history) ?? session.history;
-    let view, searchReview, skippedAfter;
+    let view, searchReview, skippedAfter, idleQuick;
     // Card and chest rooms take cursor or item inputs, not a platform route.
     const bonus = bonusMenu(session, stage);
     if (bonus) {
@@ -47,10 +47,12 @@ export async function openVerifiedCourse(live, probe, stage, options, compact = 
         searchReview = quick.searchReview;
         presentMenu(quick, packet, [], compact, stage.id, history);
         // A quick suggestion that only holds position leaves Mario waiting for
-        // the scroll to crush him against whatever blocks the way. Let the full
-        // planner search the scrolling room for a real route instead.
-        const idle = /^(holds position|moves away from route point)$/
+        // the scroll to crush him against whatever blocks the way. Ask the full
+        // planner whether the explorer can rehearse a real route through the
+        // scrolling room; keep the quick menu if it cannot.
+        const idle = !quick.noSuggestion && /^(holds position|moves away from route point)$/
           .test(quick.considered?.[quick.recommended]?.goalRating ?? "");
+        if (idle) idleQuick = quick;
         if (!quick.noSuggestion && !idle) {
           view = quick;
           view.preparationSource = "verified follow-ups";
@@ -62,6 +64,12 @@ export async function openVerifiedCourse(live, probe, stage, options, compact = 
     } else missed = undefined;
     if (!view) {
       view = await fullView();
+      if (idleQuick && !(view.byId.has("route") && view.recommended === "route")) {
+        view = idleQuick;
+        view.preparationSource = "verified follow-ups";
+      }
+    }
+    if (view.preparationSource !== "verified follow-ups") {
       if (searchReview) view.searchReview = searchReview;
       if (skippedAfter) view.quickMissTurn = skippedAfter;
       presentMenu(view, packet, [], compact, stage.id, history);

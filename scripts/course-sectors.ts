@@ -374,7 +374,10 @@ export class CourseSectorRoutes {
         }
         const arrivalMouth = memory.isArrivalReturn(layout.key,t);
         if (returning || arrivalMouth) {
-          if ((!memory.visits(layout.key,t) || (!n.first && arrivalMouth)) &&
+          // Going straight back through the mouth Mario arrived from is worth
+          // one try. After that it is a shuttle, and the explorer should look
+          // for somewhere new instead.
+          if ((!memory.visits(layout.key,t) || (!n.first && arrivalMouth && memory.visits(layout.key,t) < 2)) &&
               (!returnFrontier || r.cost < returnFrontier.cost)) returnFrontier = r;
         } else if (!memory.visits(layout.key,t) && (!frontier || r.cost < frontier.cost)) {
           frontier = r;
@@ -403,6 +406,11 @@ export class CourseSectorRoutes {
           });
       }
     }
-    return (complete ?? frontier ?? (unreachedExit ? null : returnFrontier))?.first ?? null;
+    const pick = complete ?? frontier ?? (unreachedExit ? null : returnFrontier);
+    // Two rooms joined by one door can each plan a way onward through that
+    // door. After several trips the map is evidently wrong about what lies
+    // beyond it, so hand the room to the explorer.
+    if (pick && !complete && memory.visits(layouts[state.id].key, pick.first) >= 4) return null;
+    return pick?.first ?? null;
   }
 }

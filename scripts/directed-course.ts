@@ -199,8 +199,10 @@ export async function openDirectedCourse(
       !inCourseAnimation(p)
         ? sectors.route(state, pose, suit, held, seen.entrances, flightReady)
         : null;
-    if (fixed?.path.first) {
-      const first = fixed.path.first;
+    if (fixed) {
+      // With no connection left to cross, the map says the exit itself is in
+      // reach from here. That can be just as wrong, so it is watched the same way.
+      const first = fixed.path.first ?? {action: "reach", x: fixed.x, y: fixed.y};
       const edgeKey = [key, first.action, first.x, first.y].join("/");
       // Stalled means twelve of the last sixteen decisions started on this
       // connection from within a few tiles of each other. A long approach or
@@ -478,7 +480,7 @@ export async function openDirectedCourse(
     }
     if (process.env.COURSE_DEBUG)
       console.error("COURSE_DEBUG room width " + room.width + " goal " + JSON.stringify(room.goal) + " portals " +
-        JSON.stringify(room.portals?.map(t => [t.name, t.x, t.y])) + " targets " + JSON.stringify(advisor.targets?.map(t => [t.name, t.x, t.y])) +
+        JSON.stringify(room.portals?.map(t => [t.name, t.x, t.y, "visits", seen.entrances.visits(key, t), "return", seen.entrances.isArrivalReturn(key, t)])) + " targets " + JSON.stringify(advisor.targets?.map(t => [t.name, t.x, t.y])) +
         " fixed " + (fixed ? fixed.name + "@" + fixed.x + "," + fixed.y : "none") + "\n" +
         "COURSE_DEBUG turn " + (history.length + 1) + " advice " + (advice ? advice.move.name + " → " + JSON.stringify(advice.move.end) : "none") +
         " motor " + (motor ? motor.byId.size : 0) + "\n" + entries.map(([id, m], i) =>

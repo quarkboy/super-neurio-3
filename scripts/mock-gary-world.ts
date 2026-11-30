@@ -9,6 +9,7 @@
 //
 //   npm run gary:mock -- --world=1 --first=0.9 --lives=10 [--seed=1]
 //     [--policy=random] [--stage=1-4] [--max-turns=2000] [--samples=8] [--out=run/dir]
+//     [--debug-turns=40-45] [--save-turn=40]
 import { appendFileSync, copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -20,7 +21,7 @@ import { numberedCourseMenu } from "./gary-course-menu.ts";
 import { openVerifiedCourse } from "./verified-course.ts";
 
 const args = process.argv.slice(2);
-const known = ["world", "first", "lives", "seed", "stage", "max-turns", "samples", "out", "policy", "debug-turns"];
+const known = ["world", "first", "lives", "seed", "stage", "max-turns", "samples", "out", "policy", "debug-turns", "save-turn"];
 for (const arg of args)
   if (!new RegExp("^--(" + known.join("|") + ")=.+$").test(arg)) throw Error("Unknown option " + arg);
 const option = (name: string) => args.find((a) => a.startsWith("--" + name + "="))?.split("=")[1];
@@ -144,6 +145,11 @@ try {
         const view = await session.view();
         const menu = numberedCourseMenu(view, lives);
         const prepMs = performance.now() - prepareStarted;
+        // --save-turn=N keeps the live state before turn N as <stage>.turnN.state.
+        if (view.turn === Number(option("save-turn"))) {
+          await live.next({ op: "save", slot: "practice" });
+          copyFileSync(join(dir, "run/practice.state"), join(out, `${stage.id}.turn${view.turn}.state`));
+        }
         if (view.turn >= debugFrom && view.turn <= debugTo)
           appendFileSync(join(out, stage.id + ".debug.txt"), describe(view, menu, session.packet));
         const choice = policy === "random"

@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { crc32 } from "node:zlib";
 import { SeenMemory, atSuspendedDoor, inCourseAnimation, position, roomKey, swimManeuvers, usedSuspendedDoor } from "../service/course-motor.ts";
-import { EntranceMemory, hasDoorFooting, lowerPassage, rankedStageTargets, risingLift, stageDistances, stageTile, unexploredLedges, type StageTarget } from "../service/stage-routes.ts";
+import { CLIMBING, EntranceMemory, VINE_BLOCK, grownVines, hasDoorFooting, lowerPassage, rankedStageTargets, risingLift, stageDistances, stageTile, unexploredLedges, vineTarget, type StageTarget } from "../service/stage-routes.ts";
 import { saveFork } from "./encounter-host.ts";
 import { stageCombat } from "../service/stage-combat.ts";
 import { stepGoal } from "./course-goals.ts";
@@ -35,6 +35,8 @@ function state(packet) {
     vy: r.readInt8(0xcf), airborne: Boolean(r[0xd8]), suit: r[0xed],
     power: r[0x3dd], flyTime: r[0x56e], inWater: Boolean(r[0x575]),
     spikeRoom: movingCeiling(r,c), scrollY: r[0xfc], vertical: Boolean(r[0x3ef]),
+    climbing: Boolean(r[CLIMBING]), columns: r[0x3ef] ? 16 : Math.min(15, r[0x22]+1)*16,
+    rows: r[0x3ef] ? Math.min(16, r[0x22]+1)*15 : 27,
     pipe: r[0x571], junction: r[0x3de], dead: Boolean(r[0xf1]) || !r[0x70a],
     card: Boolean(c[0x1974] & 128), cart: c };
 }
@@ -80,6 +82,28 @@ function actions(s, target: StageTarget, enhanced: boolean) {
   }
   add("vertical jump", [2, ...hold(3, 32), ...hold(2, 16)]);
   add("wait", hold(2, 20));
+  if (s.climbing) {
+    // Up stops at the top of the vine, so the long climb costs nothing extra.
+    for (const n of [40, 120]) add("climb the vine", hold(16, n));
+    add("climb down", hold(32, 40));
+    // A does nothing on a vine. Stepping sideways lets go.
+    for (const dir of [128, 64]) for (const n of [6, 16]) add("step off the vine", [...hold(dir, n), ...hold(0, 40)]);
+  } else {
+    // The game takes hold when Up is pressed while Mario overlaps the vine.
+    for (const vine of grownVines(s.cart, s.columns, s.vertical, s.rows)) {
+      const dx = vine.x - s.x;
+      if (Math.abs(dx) > 72 || vine.bottom < s.feet - 96 || vine.top > s.feet) continue;
+      const dir = dx >= 0 ? 128 : 64, walk = Math.round(Math.abs(dx) / 1.5);
+      add("grab the vine", [...hold(dir, walk), ...hold(16, 30)]);
+      add("grab the vine", [...hold(dir, walk), ...hold(16, 120)]);
+      add("jump to the vine", [...hold(dir, walk), ...hold(1, 12), ...hold(17, 40)]);
+    }
+  }
+  if (target.kind === "vine") {
+    const dx = target.x - s.x, dir = dx >= 0 ? 128 : 64;
+    for (const walk of [Math.round(Math.abs(dx) / 1.5), Math.round(Math.abs(dx) / 2.2)])
+      add("bump the brick", [...hold(dir, walk), ...hold(0, 6), ...hold(1, 24), ...hold(0, 20)]);
+  }
   if (enhanced && s.inWater) {
     for (const swim of swimManeuvers()) {
       const entering = !target.kind && target.name.endsWith("pipe") && swim.jump &&
@@ -262,7 +286,10 @@ export async function searchRoom(host, start, columns: number, target: StageTarg
         Math.abs(v.feet-target.y)<16 && (!onTargetPlatform || onTargetPlatform(v));
       const acquiredLeaf = target.kind === "leaf" && v.suit === 3 && startRam[0xed] !== 3;
       const prerequisite=!change&&(target.kind==="shell"&&v.held || target.kind==="brick"&&
-        stageTile(v.cart,target.x>>4,target.y>>4,!!verticalRows)!==0x67);
+        stageTile(v.cart,target.x>>4,target.y>>4,!!verticalRows)!==0x67 ||
+        target.kind==="vine"&&stageTile(v.cart,target.x>>4,target.y>>4,!!verticalRows)!==VINE_BLOCK ||
+        // The climb is over once Mario stands on something up there.
+        target.kind==="climb"&&v.grounded&&!v.climbing&&v.feet<=target.y+64&&v.feet<initial.feet-32);
       const lift = target.kind === "lift" ? risingLift(Buffer.from(packet.ram,"base64")) : null;
       const riding = lift?.active && Math.abs(v.x-lift.x)<25 && Math.abs(v.feet-lift.y)<20;
       if (v.card || prize || (entered && target.name !== "goal card") || advanced ||
@@ -279,6 +306,9 @@ export async function searchRoom(host, start, columns: number, target: StageTarg
         fields.set(geometry, field);
       }
       const distance = fight && enemy ? Math.abs(v.x - enemy.x) + .6 * Math.abs(v.feet - enemy.y) :
+        // Under the brick, a little below it; on the vine, as high as it goes.
+        target.kind === "vine" ? dx + (v.feet <= target.y+16 ? 160 : .5*Math.abs(v.feet-target.y-64)) :
+        target.kind === "climb" ? dx + Math.abs(v.feet-target.y-16) + (v.climbing ? 0 : 24) :
         ["ledge","leaf","lift","shell","brick"].includes(target.kind) ? dx + Math.abs(v.feet-(lift?.y ?? target.y)) :
         target.kind ? axisDistance + (target.kind === "approach" ? .35 * Math.abs(v.feet-target.y) : 0) :
         field!(v.x, v.feet, v.held);
@@ -296,7 +326,7 @@ export async function searchRoom(host, start, columns: number, target: StageTarg
       if (!Number.isFinite(distance)) continue;
       const depth = node.depth + 1;
       const key = [Math.round(v.x / 8), Math.round(v.feet / 8), Math.round(v.vx),
-        Math.sign(v.vy), v.airborne, v.held, v.suit, geometry,
+        Math.sign(v.vy), v.airborne, v.climbing, v.held, v.suit, geometry,
         ...(explore && v.inWater ? [v.vy >> 3] : []),
         ...(explore && (v.suit === 3 || v.suit === 5) ? [v.power >> 3, v.flyTime >> 3] : []),
         ...(explore && v.spikeRoom ? [v.scrollY >> 2, Buffer.from(packet.ram,"base64")[0x15] >> 4] : []),
@@ -459,6 +489,8 @@ export class StageRouteAdvisor {
           }
           const ledges = unexploredLedges(room, pose, memory);
           targets.push(...ledges);
+          const vine = vineTarget(room, cart, pose, memory, initialRam);
+          if (vine) targets.unshift(vine);
           if (tryLift) targets.unshift({ name: "Ride the rising lift",kind:"lift",x:lift.x,y:lift.y });
           const r = Buffer.from(packet.ram,"base64");
           const leaf = r.subarray(0x671,0x676).findIndex((id,i) => id === 0x1e && r[0x661+i] === 2);
@@ -523,7 +555,8 @@ export class StageRouteAdvisor {
         let cap = target.kind === "approach" || target.kind === "ledge" ? Math.min(48,budget) : budget;
         if (explore && target.name === "door" && doors-- > 3)
           cap = Math.min(cap, Math.max(8, Math.floor(remaining/(doors+1))));
-        if (explore && portal && !startState.spikeRoom && (this.failedApproaches.get(attempt) ?? 0) >= cap) continue;
+        const remembered = portal || target.kind === "vine" || target.kind === "climb";
+        if (explore && remembered && !startState.spikeRoom && (this.failedApproaches.get(attempt) ?? 0) >= cap) continue;
         console.log("Rehearsing route to", target.name, target.x, target.y);
         await saveFork(live, probe, packet);
         let stats: SearchStats;
@@ -532,7 +565,7 @@ export class StageRouteAdvisor {
           observed => { stats = observed; }, mapExit, explore ? memory : undefined, deadline);
         remaining -= stats!.expanded;
         if (target.name === "goal card" && (!result || result.partial)) this.distantMisses.add(room.key);
-        if (explore && portal && !result) this.failedApproaches.set(attempt, allowance);
+        if (explore && remembered && !result) this.failedApproaches.set(attempt, allowance);
         this.searches.push({ ...stats!, room: room.key, target, found: Boolean(result && !result.partial) });
         if (result?.partial) {
           fallback ??= result.plan;

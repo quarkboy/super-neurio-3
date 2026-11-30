@@ -17,7 +17,7 @@ import {
   swimManeuvers,
 } from "../service/course-motor.ts";
 import { stageCombat } from "../service/stage-combat.ts";
-import { stageDistances, stageTile } from "../service/stage-routes.ts";
+import { CLIMBING, stageDistances, stageTile } from "../service/stage-routes.ts";
 import { CourseSectorRoutes, gatePickupCheck, readSectors, reachableShell, shellGateKey } from "./course-sectors.ts";
 import { footingPlatform, sectorRoute } from "../service/platform-sectors.ts";
 import { StageRouteAdvisor, searchRoom } from "./search-stage.ts";
@@ -196,6 +196,8 @@ export async function openDirectedCourse(
       !room.autoscroll &&
       !room.movingPlatforms &&
       !ram[0x575] &&
+      // The platform map has no footing for a vine. The explorer plans from one.
+      !ram[CLIMBING] &&
       !inCourseAnimation(p)
         ? sectors.route(state, pose, suit, held, seen.entrances, flightReady)
         : null;

@@ -6,7 +6,67 @@ export function stageTile(cart: Buffer, col: number, row: number, vertical = fal
   return cart[row * 16 + col];
 }
 
-export type StageTarget = { name: string; x: number; y: number; kind?: "combat" | "approach" | "screen" | "ledge" | "leaf" | "lift" | "shell" | "brick" };
+export type StageTarget = { name: string; x: number; y: number; kind?: "combat" | "approach" | "screen" | "ledge" | "leaf" | "lift" | "shell" | "brick" | "vine" | "climb" };
+
+// The brick that sprouts a vine when bumped from below, the vine it grows, and
+// the flag the game sets while Mario holds on. All three are the same in every
+// tileset; no course uses the vine tile for anything else.
+export const VINE_BLOCK = 0x6f, VINE_TILE = 0x85, CLIMBING = 0x56b;
+export type Vine = { x: number; top: number; bottom: number };
+
+export function vineBlocks(cart: Buffer, columns: number, vertical = false, rows = 27) {
+  const blocks: { x: number; y: number }[] = [];
+  for (let col = 0; col < columns; col++)
+    for (let row = 0; row < rows; row++)
+      if (stageTile(cart, col, row, vertical) === VINE_BLOCK) blocks.push({ x: col * 16 + 8, y: row * 16 });
+  return blocks;
+}
+
+// Each grown vine as one column from its top edge to its bottom edge.
+export function grownVines(cart: Buffer, columns: number, vertical = false, rows = 27) {
+  const vines: Vine[] = [];
+  for (let col = 0; col < columns; col++)
+    for (let row = 0; row < rows; row++) {
+      if (stageTile(cart, col, row, vertical) !== VINE_TILE) continue;
+      const top = row;
+      while (row + 1 < rows && stageTile(cart, col, row + 1, vertical) === VINE_TILE) row++;
+      vines.push({ x: col * 16 + 8, top: top * 16, bottom: row * 16 + 16 });
+    }
+  return vines;
+}
+
+// A vine is worth the trip when an exit sits above Mario near its column and
+// the vine, or the brick that would grow it, starts below that exit. Prefer a
+// vine that already exists over a brick still to be bumped.
+export function vineTarget(room, cart: Buffer, pose, memory: EntranceMemory, r?: Buffer): StageTarget | null {
+  const vertical = Boolean(room.verticalRows), columns = room.width / 16, rows = room.verticalRows || 27;
+  const above = (room.portals as StageTarget[]).filter(t => t.y < pose.feet - 64 && !memory.isArrivalReturn(room.key, t));
+  if (!above.length) return null;
+  const serves = (x: number, y: number) => above.some(t => Math.abs(t.x - x) <= 96 && t.y < y);
+  const near = (x: number) => Math.abs(x - pose.x) <= 320;
+  // While the vine actor is still drawing it, aim for where it will stop:
+  // the last open tile under whatever is above.
+  const finalTop = (vine: Vine) => {
+    let top = vine.top;
+    const growing = r && [0, 1, 2, 3, 4].some(i => r[0x671 + i] === 0x1f && r[0x661 + i] === 2 &&
+      Math.abs(r[0x91 + i] + 256 * r[0x76 + i] + 8 - vine.x) <= 8);
+    while (growing && top > 0) {
+      const tile = stageTile(cart, vine.x >> 4, (top >> 4) - 1, vertical);
+      if (tile === undefined || tile >= cart[0x1e94 + (tile >> 6)]) break;
+      top -= 16;
+    }
+    return top;
+  };
+  const vine = grownVines(cart, columns, vertical, rows)
+    .map(v => ({ ...v, top: finalTop(v) }))
+    .filter(v => near(v.x) && serves(v.x, v.bottom) && pose.feet - v.top >= 40)
+    .sort((a, b) => Math.abs(a.x - pose.x) - Math.abs(b.x - pose.x))[0];
+  if (vine) return { name: "Climb the vine", kind: "climb", x: vine.x, y: vine.top };
+  const block = vineBlocks(cart, columns, vertical, rows)
+    .filter(b => near(b.x) && serves(b.x, b.y))
+    .sort((a, b) => Math.abs(a.x - pose.x) - Math.abs(b.x - pose.x))[0];
+  return block ? { name: "Bump the brick from below", kind: "vine", x: block.x, y: block.y } : null;
+}
 
 export function risingLift(r: Buffer) {
   const i = r.subarray(0x671,0x676).findIndex((id,i) => id === 0x2e && r[0x661+i] === 2);

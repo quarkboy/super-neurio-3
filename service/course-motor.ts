@@ -1,7 +1,7 @@
 import { LandingGraph } from "./landing-graph.ts";
 import { trappedHandoff, witnessedEscape, witnessedRelease } from "./handoff-safety.ts";
 import { groundSpeedChoices, liveMotionPolicy, motionPredictor, type LiveMotionPolicy } from "./motion-prediction.ts";
-import { EntranceMemory, hasDoorFooting, stageTile, type StageTarget } from "./stage-routes.ts";
+import { CLIMBING, EntranceMemory, VINE_BLOCK, grownVines, hasDoorFooting, stageTile, vineBlocks, type StageTarget } from "./stage-routes.ts";
 import {
   deckAt,
   landingRecipes,
@@ -497,6 +497,31 @@ function maneuvers(packet, room) {
         true,
       );
     }
+  if (!ram(packet)[0x3ef]) {
+    if (ram(packet)[CLIMBING]) {
+      // Up stops at the top of the vine. A does nothing; stepping sideways lets go.
+      for (const n of [40, 120]) add("climb vine", repeat(16, n));
+      add("climb down", repeat(32, 40));
+      for (const dir of [128, 64])
+        for (const n of [6, 16]) add("step off vine", [...repeat(dir, n), ...repeat(0, 50)], true);
+    } else {
+      // The game takes hold when Up is pressed while Mario overlaps the vine.
+      for (const vine of grownVines(cart, room.width / 16)) {
+        const dx = vine.x - pose.x;
+        if (Math.abs(dx) > 72 || vine.bottom < pose.feet - 96 || vine.top > pose.feet) continue;
+        const dir = dx >= 0 ? 128 : 64, walk = Math.round(Math.abs(dx) / 1.5);
+        for (const n of [30, 120]) add("grab vine", [...repeat(dir, walk), ...repeat(16, n)]);
+        add("grab vine", [...repeat(dir, walk), ...repeat(1, 12), ...repeat(17, 40)], true);
+      }
+    }
+    for (const brick of vineBlocks(cart, room.width / 16)) {
+      const dx = brick.x - pose.x, below = pose.feet - brick.y - 16;
+      if (Math.abs(dx) > 84 || below < 12 || below > 96) continue;
+      const dir = dx >= 0 ? 128 : 64;
+      for (const walk of [Math.round(Math.abs(dx) / 1.5), Math.round(Math.abs(dx) / 2.2)])
+        add("bump brick", [...repeat(dir, walk), ...repeat(0, 6), ...repeat(1, 24), ...repeat(0, 30)], true);
+    }
+  }
   return moves;
 }
 
@@ -1572,6 +1597,7 @@ export async function menu(
   const beforeInv = beforeCart
     .subarray(0x1d80, 0x1d9c)
     .filter(Boolean).length;
+  const vineBricks = r[0x3ef] ? [] : vineBlocks(beforeCart, room.width / 16);
   const beforeSuit = r[0xed];
   const beforeQueueSuit = r[0x578] & 0x0f;
   const beforeFlashInv = r[0x552];
@@ -1594,6 +1620,9 @@ export async function menu(
         const t = tileAt(endCart, qb.col, qb.row);
         return t === undefined || t < 0x60 || t > 0x65;
       });
+    // A bumped vine brick turns into a used block and the vine grows from it.
+    const sproutedVine = !change && vineBricks.some((b) => tileAt(endCart, b.x >> 4, b.y >> 4) !== VINE_BLOCK);
+    const onVine = !change && endRam[CLIMBING] !== 0;
     const canBreakBrick =
       m.kind.startsWith("kick shell") ||
       m.kind.startsWith("tail ") ||
@@ -1723,6 +1752,8 @@ export async function menu(
             : deckLabel + "; next jump extends into unseen area"
         : next.wallClip
           ? "brief wall contact"
+          : onVine
+            ? "holding the vine"
           : !next.grounded
             ? "airborne"
             : "grounded";
@@ -1735,6 +1766,7 @@ export async function menu(
       !p.card &&
       !transition &&
       !hitQBlock &&
+      !sproutedVine &&
       !brokeBrick &&
       !pickedUpShell &&
       !kickedShell &&
@@ -1759,6 +1791,8 @@ export async function menu(
                 ? "stun_shell"
                 : kickedShell
                   ? "kick_shell"
+                : sproutedVine
+                  ? "vine"
                 : hitQBlock
                   ? "qblock"
                   : m.kind === "wait"
@@ -1779,6 +1813,7 @@ export async function menu(
       transition,
       risk,
       hitQBlock,
+      sproutedVine,
       brokeBrick,
       kick,
       pickedUpShell,
@@ -1803,6 +1838,8 @@ export async function menu(
                     ? "Stomp enemy (stuns shell)"
                     : kickedShell
                     ? m.kind
+                    : sproutedVine
+                      ? "Bump the brick; a vine grows from it"
                     : hitQBlock
                       ? m.kind.startsWith("jump out") || m.kind.startsWith("swim ")
                         ? m.kind + " + hit ? block"
@@ -2142,6 +2179,7 @@ export async function menu(
             v.transition ||
             v.powerupGain ||
             v.hitQBlock ||
+            v.sproutedVine ||
             v.brokeBrick ||
             v.pickedUpShell ||
             v.stunnedNewShell ||

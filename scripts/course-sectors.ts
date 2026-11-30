@@ -18,6 +18,8 @@ import {
   repairSectors,
   footingPlatform,
   sectorRoute,
+  exitFooting,
+  avoidCost,
   sectorVersion,
   tileMaterials,
   type SectorData,
@@ -194,7 +196,7 @@ export async function prepareSectors(
   for (let n = 0; n < pending.length; n++) {
     const { id, path, doorLinks } = pending[n];
     for (const portal of layouts[id].portals) {
-      if (!portal.junction || (portal.name === "door" && !doorLinks)) continue;
+      if (!portal.junction) continue;
       const nextPath = [
         ...path,
         { x: portal.x, y: portal.y, junction: portal.junction },
@@ -205,7 +207,12 @@ export async function prepareSectors(
       });
       if (!rooms.length) continue;
       portal.dest = insert(rooms[0], nextPath);
-      const { x, feet } = position(rooms[0]);
+      // A level with no junction table swaps to its other layout and leaves
+      // Mario where he stood, at the foot of the door. The loader alone
+      // reports a placeholder position for those.
+      const { x, feet } = portal.name === "door" && !doorLinks
+        ? { x: portal.x, feet: portal.y + 16 }
+        : position(rooms[0]);
       portal.arrival = { x, feet };
     }
   }
@@ -323,6 +330,14 @@ export class CourseSectorRoutes {
     held: boolean,
     memory,
     flightReady = false,
+    // Connections and direct exit approaches that have stalled. The map
+    // usually has several connections over the same obstacle, so every one
+    // landing near a stalled landing costs more and a way round them wins.
+    avoid: { room: string; action: string; x: number; y: number }[] = [],
+    // In a transit room Mario starts beside the pipe that brought him in.
+    // Leaving through it returns him to where he came from on the map, so it
+    // is the last choice among exits not yet tried.
+    entry?: Point,
   ) {
     if (!state) return null;
     const queue = [{ id: state.id, point: pose, cost: 0, first: null }],
@@ -335,6 +350,10 @@ export class CourseSectorRoutes {
     // tight terrain, so such an exit is worth a physical search before Mario
     // goes back the way he came.
     let unreachedExit = false;
+    let entryFrontier = null;
+    const near = (t) => Math.hypot(t.x - entry!.x, t.y - entry!.feet);
+    const entryMouth = entry && (this.portals.get(state.id) ?? layouts[state.id].portals)
+      .filter((t) => t.usable && near(t) < 160).sort((a, b) => near(a) - near(b))[0];
     while (queue.length) {
       queue.sort((a, b) => b.cost - a.cost);
       const n = queue.pop()!;
@@ -345,16 +364,20 @@ export class CourseSectorRoutes {
       seen.set(key, n.cost);
       const layout = layouts[n.id],
         graph = this.active.get(n.id) ?? layout.graph;
+      const stalled = avoid.filter((a) => a.room === layout.key && a.action !== "reach");
       const test = (name, x, y) => {
         const path = sectorRoute(
           graph,
           n.point,
-          { x, feet: y },
+          exitFooting(graph, { name, x, y }),
           suit,
           held,
           n.first === null && flightReady,
+          stalled.length ? { avoid: (e) => stalled.some((a) => Math.abs(a.x - e.x) <= 40 && Math.abs(a.y - e.y) <= 48) } : undefined,
         );
         if (!path) return null;
+        if (!path.first && avoid.some((a) => a.room === layout.key && a.action === "reach" && a.x === x && a.y === y))
+          path.cost += avoidCost;
         return {
           cost: n.cost + path.cost,
           first: n.first ?? { name, x, y, path },
@@ -379,8 +402,9 @@ export class CourseSectorRoutes {
           // for somewhere new instead.
           if ((!memory.visits(layout.key,t) || (!n.first && arrivalMouth && memory.visits(layout.key,t) < 2)) &&
               (!returnFrontier || r.cost < returnFrontier.cost)) returnFrontier = r;
-        } else if (!memory.visits(layout.key,t) && (!frontier || r.cost < frontier.cost)) {
-          frontier = r;
+        } else if (!memory.visits(layout.key,t)) {
+          if (entryMouth === t) entryFrontier = r;
+          else if (!frontier || r.cost < frontier.cost) frontier = r;
         }
         const observed = memory.destinations(layout.key, t);
         if (observed.length) {
@@ -406,7 +430,7 @@ export class CourseSectorRoutes {
           });
       }
     }
-    const pick = complete ?? frontier ?? (unreachedExit ? null : returnFrontier);
+    const pick = complete ?? frontier ?? entryFrontier ?? (unreachedExit ? null : returnFrontier);
     // Two rooms joined by one door can each plan a way onward through that
     // door. After several trips the map is evidently wrong about what lies
     // beyond it, so hand the room to the explorer.

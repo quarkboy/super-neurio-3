@@ -1,0 +1,42 @@
+{
+  "1-1": {
+    "won": true,
+    "lives": 1,
+    "decisions": 22
+  },
+  "2-fort-1": {
+    "won": true,
+    "lives": 1,
+    "decisions": 114
+  },
+  "3-4": {
+    "won": true,
+    "lives": 1,
+    "decisions": 52
+  },
+  "3-airship": {
+    "won": true,
+    "lives": 1,
+    "decisions": 85
+  },
+  "5-tower-up": {
+    "won": true,
+    "lives": 1,
+    "decisions": 45
+  },
+  "6-1": {
+    "won": true,
+    "lives": 1,
+    "decisions": 25
+  },
+  "6-fort-3": {
+    "won": true,
+    "lives": 1,
+    "decisions": 54
+  },
+  "8-pipe-8-48": {
+    "won": true,
+    "lives": 1,
+    "decisions": 4
+  }
+}

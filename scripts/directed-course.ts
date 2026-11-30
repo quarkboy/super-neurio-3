@@ -156,13 +156,19 @@ export async function openDirectedCourse(
   // Each block lapses after a while so the mapped route is tried again if the
   // explorer found nothing better.
   let blockedEdges = new Map<string, number>();
+  // A stalled connection is first routed around inside the map, for much
+  // longer, so a detour through other rooms has time to pass it.
+  // Where this stage began, for telling a transit room's entry pipe from its exit.
+  const entryRoom = roomKey(p), entryPoint = position(p);
+  let avoidedEdges = new Map<string, {until: number; room: string; action: string; x: number; y: number}>();
   function planningState() {
-    return {advisor, sectors, atlas, seen, seekingShellGate, previousSource, roomNames, stalledEdges, blockedEdges};
+    return {advisor, sectors, atlas, seen, seekingShellGate, previousSource, roomNames, stalledEdges, blockedEdges, avoidedEdges};
   }
   function restorePlanning(s) {
     ({advisor, sectors, atlas, seen, seekingShellGate, previousSource, roomNames} = s);
     stalledEdges = s.stalledEdges ?? new Map();
     blockedEdges = s.blockedEdges ?? new Map();
+    avoidedEdges = s.avoidedEdges ?? new Map();
   }
   if (checkpoint) {
     restorePlanning(checkpoint.planning);
@@ -190,7 +196,9 @@ export async function openDirectedCourse(
       suit = ram[0xed],
       held = ram.subarray(0x661, 0x666).includes(4);
     const flightReady = Boolean(ram[0x56e] || ram[0x3dd] === 127);
-    let fixed =
+    const turn = history.length;
+    const avoid = [...avoidedEdges.values()].filter(a => a.until > turn);
+    const mapped = (avoiding: typeof avoid) =>
       state &&
       !boss &&
       !room.autoscroll &&
@@ -199,28 +207,46 @@ export async function openDirectedCourse(
       // The platform map has no footing for a vine. The explorer plans from one.
       !ram[CLIMBING] &&
       !inCourseAnimation(p)
-        ? sectors.route(state, pose, suit, held, seen.entrances, flightReady)
+        ? sectors.route(state, pose, suit, held, seen.entrances, flightReady, avoiding,
+            stage.category === "transit" && key === entryRoom ? entryPoint : undefined)
         : null;
+    // With no connection left to cross, the map says the exit itself is in
+    // reach from here. That can be just as wrong, so it is watched the same way.
+    const firstEdge = (route) => {
+      const first = route.path.first ?? {action: "reach", x: route.x, y: route.y};
+      return {room: key, action: first.action as string, x: first.x as number, y: first.y as number};
+    };
+    const firstKey = (route) => Object.values(firstEdge(route)).join("/");
+    let fixed = mapped(avoid);
     if (fixed) {
-      // With no connection left to cross, the map says the exit itself is in
-      // reach from here. That can be just as wrong, so it is watched the same way.
-      const first = fixed.path.first ?? {action: "reach", x: fixed.x, y: fixed.y};
-      const edgeKey = [key, first.action, first.x, first.y].join("/");
+      let edgeKey = firstKey(fixed);
       // Stalled means twelve of the last sixteen decisions started on this
       // connection from within a few tiles of each other. A long approach or
       // a detour around terrain keeps moving and never qualifies.
-      const turn = history.length;
       const visits = (stalledEdges.get(edgeKey) ?? []).filter(v => v.turn > turn - 16);
       visits.push({turn, x: pose.x, feet: pose.feet});
       stalledEdges.set(edgeKey, visits);
       const span = (pick: (v) => number) => Math.max(...visits.map(pick)) - Math.min(...visits.map(pick));
       if (visits.length >= 12 && span(v => v.x) < 112 && span(v => v.feet) < 96) {
-        blockedEdges.set(edgeKey, turn + 25);
         stalledEdges.delete(edgeKey);
+        // Ask the map for another way first. Only when it has none does the
+        // explorer take over the room for a while.
+        const stalled = {...firstEdge(fixed), until: turn + 150};
+        avoidedEdges.set(edgeKey, stalled);
+        const detour = mapped([...avoid, stalled]);
+        if (detour && firstKey(detour) !== edgeKey) {
+          fixed = detour;
+          edgeKey = firstKey(detour);
+        } else blockedEdges.set(edgeKey, turn + 25);
       }
       if ((blockedEdges.get(edgeKey) ?? -1) > turn) fixed = null;
       else blockedEdges.delete(edgeKey);
     }
+    if (process.env.COURSE_DEBUG)
+      console.error("COURSE_DEBUG route turn " + (turn + 1) + " at " + pose.x + "," + pose.feet + " fixed " +
+        (fixed ? fixed.name + "@" + fixed.x + "," + fixed.y + " first " + firstKey(fixed) + " cost " + Math.round(fixed.path.cost) : "none") +
+        " avoiding " + avoid.map(a => [a.action, a.x, a.y].join("/")).join(" ") +
+        " blocked " + [...blockedEdges].filter(([, until]) => until > turn).map(([k]) => k.split("/").slice(-3).join("/")).join(" "));
     // Entering water is a last resort: only after a dry connection here has failed.
     const swimEntry = Boolean(ram[0x575]) ||
       [...blockedEdges].some(([k, until]) => until > history.length && k.startsWith(key + "/"));

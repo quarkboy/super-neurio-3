@@ -2,7 +2,7 @@ import { stageTile } from "./stage-routes.ts";
 
 // Immutable cache format. Each edge is tagged for every form that can use it.
 // Suits with the same body size share the flood fill and motion samples.
-export const sectorVersion = 7;
+export const sectorVersion = 8;
 const AIR = 0,
   LEDGE = 1,
   SOLID = 2,
@@ -489,9 +489,22 @@ export function footingPlatform(graph: SectorData, layer: Layer, p: Point, maxDi
   return nearestPlatform(layer,p,maxDistance);
 }
 
+// Where Mario stands to use an exit. A pipe mouth that opens downward is
+// entered by jumping up from the floor directly beneath it, not from the
+// nearest ledge at about the mouth's height.
+export function exitFooting(d: SectorData, exit: { name: string; x: number; y: number }): Point {
+  const col = Math.floor(exit.x / 16), row = Math.floor(exit.y / 16);
+  if (exit.name.endsWith("pipe") && exit.name !== "side pipe" &&
+      at(d, col, row + 1) === AIR && at(d, col - 1, row + 1) === AIR)
+    for (let r = row + 2; r <= row + 5; r++)
+      if (at(d, col, r) !== AIR) return { x: exit.x, feet: r * 16 };
+  return { x: exit.x, feet: exit.y };
+}
+
 // States retain the arrival X on a span. Crossing a long flat floor costs
 // distance even though the entire floor belongs to one sector. Euclidean
 // distance to the target is a lower bound on walking and airborne travel.
+export const avoidCost = 3000;
 export function sectorRoute(
   d: SectorData,
   from: Point,
@@ -499,7 +512,7 @@ export function sectorRoute(
   suit: number,
   held: boolean,
   flightReady = false,
-  {allowShellAcquisition = true}: {allowShellAcquisition?: boolean} = {},
+  {allowShellAcquisition = true, avoid}: {allowShellAcquisition?: boolean; avoid?: (e: Edge) => boolean} = {},
 ) {
   const layer = d.layers[suit === 0 ? 0 : 1],
     start = footingPlatform(d, layer, from),
@@ -551,7 +564,10 @@ export function sectorRoute(
       }
       const key = e.to + "@" + e.x;
       const g =
-        n.g + Math.abs(n.x - e.fromX) + e.cost + (e.shell && !held ? 180 : 0);
+        n.g + Math.abs(n.x - e.fromX) + e.cost + (e.shell && !held ? 180 : 0) +
+        // A connection the motor has failed to make stays usable, but any
+        // other way round is cheaper.
+        (avoid?.(e) ? avoidCost : 0);
       if (g >= (costs.get(key) ?? Infinity)) continue;
       costs.set(key, g);
       queue.push({

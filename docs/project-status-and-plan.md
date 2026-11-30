@@ -60,6 +60,10 @@ A mock responder stands in for Gary to test the director without a model. It pic
 
 The table is the first survey, before the fixes below. Worlds 4–8 ran with a 1,000-decision cap per stage, and Worlds 5–8 ran while fixes were being made, so later worlds include some of them.
 
+### Quick regression check
+
+`npm run gary:regress` runs eight stages at once with the X = 90% mock and compares each with a recorded baseline; it takes about a minute. The stages are 1-1, 2-fort-1, 3-4, 3-airship, 5-tower-up, 6-1, 6-fort-3 and the connector 8-pipe-8-48, each chosen for a different part of the planner. A stage that stops clearing, or needs more lives, fails the check. `--update` records a new baseline. The full eight-world run is the end-of-day check. [Regression runner](../scripts/mock-regression.ts) · [Baseline](../tests/data/mock-regression-baseline.json)
+
 ### After the fixes
 
 A full rerun of all eight worlds at X = 90% with every fix below, ten lives and a 600-decision cap per stage. It clears 94 of 107 courses, 82 of them on the first life.
@@ -101,12 +105,12 @@ Eleven courses do not clear. 7-2 and 5-tower-up were fixed after the rerun above
 | 6-5 | Loops between the pipes at x ≈ 496 and x ≈ 1680. | Not examined; this stage is known for needing flight. |
 | 7-1, 7-6 | Vertical rooms; 7-6 has screen wrap. | Not examined. |
 | 7-4 | Dies out in its second, underwater room. | Not examined. |
-| 7-5 | Shuttles between pipes near x = 800. | Better exploration of a pipe maze. |
+| 7-5 | Follows its mapped route to the last stretch, then stalls in a pocket where a Spiny patrols. | Hidden coin blocks (tile $44). They let Mario fall through, stop a rising jump and turn solid when bumped. The map treats them as open air, so its route jumps up through them. Two sets must be bumped: one on the upper level to reach the rightmost pipe, and one below it that becomes the bridge to the exit. The grab-block wall on the upper level is the way down to the second set. |
 | 7-7 | Loops near x = 1850. | Not examined; this stage is known for needing a star run. |
-| 7-9 | Slow pipe maze. Cleared once on its third life after 657 decisions; did not clear in 700 on a later run. | More decisions, or better maze exploration. |
+| 7-9 | A girder maze. Cleared once on its third life after 657 decisions; did not clear in 700 on a later run. | Three links on the real route are missing from the platform map, so the explorer has to find them physically: a drop off the very lip of a girder, and two jumps up through one-tile holes. |
 | 7-fort-1 | Wanders between x = 500 and x = 1250. | Not examined; this stage is known for needing flight. |
 | 8-bowser | Reaches Bowser’s room, then moves between safe spots until the cap. | A tactic for the fight. The director has none. |
-| 8-fort-1 | Uses the door at x = 552 about 330 times. | Better exploration of a door maze. In the first room that door opens into a sealed cell, so it is a dead end; the explorer keeps choosing it because it is the only exit it can reach within its search budget. |
+| 8-fort-1 | Used the door at x = 552 about 330 times; it opens into a sealed cell. | The map now has both layouts and all door links, but fortress maps have no goal (there is no end card), and the last doors are hidden until a P-switch is pressed. The director knows nothing about P-switches. |
 
 “Known for needing” is from general knowledge of the game, not from examining the run.
 
@@ -120,6 +124,9 @@ Eleven courses do not clear. 7-2 and 5-tower-up were fixed after the rerun above
 - **Death memory.** A move that already killed Mario from the same spot on an earlier life is marked dangerous on later lives. [Director](../scripts/directed-course.ts)
 - **Used exits.** The director no longer goes back and forth through a pipe it has used twice, and it treats a stalled direct exit target like a stalled connection. On 7-2 the map said a hanging pipe could be entered from the ledge beside it, when Mario has to drop to the floor below and jump up into it. [Sector routes](../scripts/course-sectors.ts)
 - **Vines.** The sky room of 5-tower-up has its exit pipe in the ceiling, reached by a vine that grows from a brick (tile $6F) when it is bumped from below. When an exit sits above Mario near such a brick, the explorer first rehearses bumping it, then climbing the vine (tile $85) until Mario stands on footing near its top; the platform map takes over from there. The motor offers the same moves on its own menu: bump the brick, grab the vine, climb up or down, and step off. Pressing A on a vine does nothing in this game, so the only way off is sideways. While Mario holds a vine the platform map is not consulted, because it has no footing there. [Vine targets](../service/stage-routes.ts) · [Explorer](../scripts/search-stage.ts) · [Motor](../service/course-motor.ts)
+- **Routing around a stall.** A stalled connection used to hand the room straight to the explorer. Now every mapped connection landing near it costs more for 150 turns, so another mapped way wins if there is one; the explorer takes over only when there is none. [Director](../scripts/directed-course.ts) · [Sector routes](../scripts/course-sectors.ts)
+- **Downward pipe mouths.** The map placed the stand-point for a pipe mouth that opens downward on the nearest ledge at about its height. It is now the floor directly beneath the mouth. In a map-pipe connector room this made the entry pipe reachable, so the pipe beside Mario’s starting point is now the last choice among untried exits. [Platform sectors](../service/platform-sectors.ts)
+- **Fortress doors with no junction table.** The map builder skipped these doors. It now follows them: they swap to the level’s other layout and leave Mario where he stood. 8-fort-1’s map has both layouts and every door link. [Sector atlas](../scripts/course-sectors.ts)
 - **Giant Land exit pipe.** The sideways exit in World 4 uses its own tiles and is now recognized. [Portals](../service/course-motor.ts)
 - **Autoscroll.** Three changes: heading for a drop-off edge counts as lining up the takeoff while Mario stands directly above the lower deck; a “back up, then take a running jump” move exists for ledges higher than a standing jump; and when the quick menu’s best suggestion only holds position, the full planner is used if it can offer a rehearsed route through the scrolling room. [Scroll goals](../scripts/course-goals.ts) · [Quick menu](../scripts/course-decision-menu.ts) · [Verified planner](../scripts/verified-course.ts)
 - **Rising Boo room.** Its floor is drawn as a separate layer like the spiked-ceiling rooms and is now handled the same way; the rise is treated as finished within a tile of the top. [Scroll modes](../service/smb3.ts)

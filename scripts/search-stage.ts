@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { crc32 } from "node:zlib";
 import { SeenMemory, atSuspendedDoor, inCourseAnimation, position, roomKey, swimManeuvers, usedSuspendedDoor } from "../service/course-motor.ts";
-import { CLIMBING, EntranceMemory, VINE_BLOCK, grownVines, hasDoorFooting, lowerPassage, rankedStageTargets, risingLift, stageDistances, stageTile, unexploredLedges, vineTarget, type StageTarget } from "../service/stage-routes.ts";
+import { CLIMBING, EntranceMemory, grownVines, hasDoorFooting, lowerPassage, rankedStageTargets, risingLift, stageDistances, stageTile, unexploredLedges, vineTarget, type StageTarget } from "../service/stage-routes.ts";
 import { saveFork } from "./encounter-host.ts";
 import { stageCombat } from "../service/stage-combat.ts";
 import { stepGoal } from "./course-goals.ts";
@@ -203,6 +203,8 @@ export async function searchRoom(host, start, columns: number, target: StageTarg
   const initialDistance = localField?.(initial.x,initial.feet,state(start).held);
   const along = pos => verticalRows ? pos.feet : pos.x;
   const axisGoal = verticalRows ? target.y : target.x;
+  // A block to bump (a vine brick or a hidden block) is done when its tile changes.
+  const bumpTile = stageTile(state(start).cart,target.x>>4,target.y>>4,!!verticalRows);
   const fight = target.kind === "combat" ? stageCombat(start) : null;
   const inventory = cart => cart.subarray(0x1d80,0x1d9c).filter(Boolean).length;
   const initialInventory = fight?.name === "Treasure encounter" ? inventory(state(start).cart) : null;
@@ -287,7 +289,7 @@ export async function searchRoom(host, start, columns: number, target: StageTarg
       const acquiredLeaf = target.kind === "leaf" && v.suit === 3 && startRam[0xed] !== 3;
       const prerequisite=!change&&(target.kind==="shell"&&v.held || target.kind==="brick"&&
         stageTile(v.cart,target.x>>4,target.y>>4,!!verticalRows)!==0x67 ||
-        target.kind==="vine"&&stageTile(v.cart,target.x>>4,target.y>>4,!!verticalRows)!==VINE_BLOCK ||
+        target.kind==="vine"&&stageTile(v.cart,target.x>>4,target.y>>4,!!verticalRows)!==bumpTile ||
         // The climb is over once Mario stands on something up there.
         target.kind==="climb"&&v.grounded&&!v.climbing&&v.feet<=target.y+64&&v.feet<initial.feet-32);
       const lift = target.kind === "lift" ? risingLift(Buffer.from(packet.ram,"base64")) : null;

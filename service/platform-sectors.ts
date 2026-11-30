@@ -2,7 +2,7 @@ import { stageTile } from "./stage-routes.ts";
 
 // Immutable cache format. Each edge is tagged for every form that can use it.
 // Suits with the same body size share the flood fill and motion samples.
-export const sectorVersion = 8;
+export const sectorVersion = 13;
 const AIR = 0,
   LEDGE = 1,
   SOLID = 2,
@@ -10,6 +10,12 @@ const AIR = 0,
   GRAB = 4;
 const RISE = 5,
   FALL = 6;
+// An invisible coin, 1-up or note block. Mario falls through it, a rising
+// jump stops against it, and the bump turns it into an ordinary solid block.
+// It is below SOLID so every "is this open" comparison treats it as air.
+export const HIDDEN = -1;
+const hiddenTiles = [0x44, 0x45, 0x46];
+const empty = (tile: number) => tile === AIR || tile === HIDDEN;
 const ALL = 127,
   SMALL = 1,
   TALL = ALL ^ SMALL,
@@ -69,6 +75,8 @@ export function tileMaterials(
           ? RISE
           : down
             ? FALL
+            : hiddenTiles.includes(t)
+              ? HIDDEN
             : t === 0x67
               ? BRICK
               : t === 0x32
@@ -101,7 +109,7 @@ function standingRow(d: SectorData, row: number, height: number): Platform[] {
     row > 0 &&
     c >= 0 &&
     c < d.cols &&
-    at(d, c, row) !== AIR &&
+    !empty(at(d, c, row)) &&
     at(d, c, row - 1) < SOLID &&
     (height <= 16 || at(d, c, row - 2) < SOLID);
   const seen = new Uint8Array(d.cols),
@@ -146,7 +154,8 @@ function connections(
   // first, then descend in an unobstructed column above the landing.
   if (dy > 0) {
     for (const [fromX,x] of [[a.left+8,a.left-8],[a.right-8,a.right+8]]) {
-      if (x < b.left || x >= b.right || fromX < b.left || fromX >= b.right) continue;
+      // The landing can also begin exactly at the lip, with nothing of it underneath.
+      if (x < b.left || x >= b.right) continue;
       const col = Math.floor(x/16);
       let clear = true;
       for (let row = Math.floor((a.top-layer.height)/16); row < b.top/16; row++) {
@@ -231,13 +240,20 @@ function connections(
   for (const start of xs) {
     const end = clamp(start, b.left + 8, b.right - 8),
       dx = end - start;
-    for (const apex of [0, 22, 52, 82, Math.max(112, -dy + 32)]) {
+    // 68 is the jump that just clears a four-tile step under a low ceiling,
+    // where the full 82 would hit it.
+    for (const apex of [0, 22, 52, 68, 82, Math.max(112, -dy + 32)]) {
       const flight = apex > 82;
       if (flight && !(forms & TAIL)) continue;
+      // Measured in the game: a jump of this height is in the air for about
+      // 12.5 + 0.62 × height frames, plus the extra fall to a lower landing at
+      // 4.3 px a frame, and Mario covers at most 2.5 px a frame without a
+      // long run-up. A low hop cannot span what a full jump can.
+      const airFrames = 12.5 + 0.62 * apex + dy / 4.3;
       if (
         !flight &&
         (dy < -apex ||
-          Math.abs(dx) > Math.min(196, 144 + Math.max(0, dy) * 0.6))
+          Math.abs(dx) > Math.min(196, 144 + Math.max(0, dy) * 0.6, apex ? 2.5 * airFrames + 8 : Infinity))
       )
         continue;
       if (!apex && (dy < 0 || (dy > 0 && Math.abs(dx) < 8))) continue;
@@ -270,7 +286,7 @@ function connections(
               break;
             }
           }
-          if (!apex && !dy && at(d, c, Math.floor(feet / 16)) === AIR) {
+          if (!apex && !dy && empty(at(d, c, Math.floor(feet / 16)))) {
             blocked = true;
             break;
           }
@@ -284,6 +300,10 @@ function connections(
               row++
             ) {
               const tile = at(d, col, row);
+              if (tile === HIDDEN && feet < previous) {
+                blocked = true;
+                break;
+              }
               if (tile < SOLID) continue;
               if (tile === SOLID || tile === RISE || tile === FALL) {
                 blocked = true;
@@ -489,15 +509,54 @@ export function footingPlatform(graph: SectorData, layer: Layer, p: Point, maxDi
   return nearestPlatform(layer,p,maxDistance);
 }
 
+// Unbumped hidden blocks, each with the floor Mario can bump it from: the
+// first footing in an open column beneath it, within a standing jump.
+export function hiddenBlocks(d: SectorData) {
+  const blocks: { x: number; y: number; stand: Point }[] = [];
+  d.tiles.forEach((tile, i) => {
+    if (tile !== HIDDEN) return;
+    const col = i % d.cols, row = Math.floor(i / d.cols);
+    for (let r = row + 1; r <= row + 5; r++) {
+      const below = at(d, col, r);
+      if (below === HIDDEN) continue;
+      if (below >= SOLID || below === LEDGE) {
+        if (r > row + 1) blocks.push({ x: col * 16 + 8, y: row * 16, stand: { x: col * 16 + 8, feet: r * 16 } });
+        return;
+      }
+    }
+  });
+  return blocks;
+}
+
+// The same map as it will be once every hidden block has been bumped,
+// optionally leaving one run of them (cells in one row) as it is.
+export function withHiddenBumped(d: SectorData, except?: Set<number>): SectorData {
+  const changed: number[] = [];
+  const tiles = d.tiles.map((tile, i) => (tile === HIDDEN && !except?.has(i) ? (changed.push(i), SOLID) : tile));
+  return repairSectors(d, tiles, changed);
+}
+
+// Hidden blocks side by side in one row, as sets of cell indices.
+export function hiddenRuns(d: SectorData) {
+  const runs: Set<number>[] = [];
+  d.tiles.forEach((tile, i) => {
+    if (tile !== HIDDEN) return;
+    const last = runs.at(-1);
+    if (last?.has(i - 1) && i % d.cols) last.add(i);
+    else runs.push(new Set([i]));
+  });
+  return runs;
+}
+
 // Where Mario stands to use an exit. A pipe mouth that opens downward is
 // entered by jumping up from the floor directly beneath it, not from the
 // nearest ledge at about the mouth's height.
 export function exitFooting(d: SectorData, exit: { name: string; x: number; y: number }): Point {
   const col = Math.floor(exit.x / 16), row = Math.floor(exit.y / 16);
   if (exit.name.endsWith("pipe") && exit.name !== "side pipe" &&
-      at(d, col, row + 1) === AIR && at(d, col - 1, row + 1) === AIR)
+      empty(at(d, col, row + 1)) && empty(at(d, col - 1, row + 1)))
     for (let r = row + 2; r <= row + 5; r++)
-      if (at(d, col, r) !== AIR) return { x: exit.x, feet: r * 16 };
+      if (!empty(at(d, col, r))) return { x: exit.x, feet: r * 16 };
   return { x: exit.x, feet: exit.y };
 }
 

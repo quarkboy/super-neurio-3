@@ -160,6 +160,9 @@ export async function openDirectedCourse(
   // longer, so a detour through other rooms has time to pass it.
   // Where this stage began, for telling a transit room's entry pipe from its exit.
   const entryRoom = roomKey(p), entryPoint = position(p);
+  // The mapped connection Mario was on when the turn began, in case he dies on it.
+  let mappedEdge: {room: string; action: string; x: number; y: number} | null = null;
+  let dryMisses = {room: "", turns: 0};
   let avoidedEdges = new Map<string, {until: number; room: string; action: string; x: number; y: number}>();
   function planningState() {
     return {advisor, sectors, atlas, seen, seekingShellGate, previousSource, roomNames, stalledEdges, blockedEdges, avoidedEdges};
@@ -242,13 +245,17 @@ export async function openDirectedCourse(
       if ((blockedEdges.get(edgeKey) ?? -1) > turn) fixed = null;
       else blockedEdges.delete(edgeKey);
     }
+    mappedEdge = fixed ? firstEdge(fixed) : null;
     if (process.env.COURSE_DEBUG)
       console.error("COURSE_DEBUG route turn " + (turn + 1) + " at " + pose.x + "," + pose.feet + " fixed " +
         (fixed ? fixed.name + "@" + fixed.x + "," + fixed.y + " first " + firstKey(fixed) + " cost " + Math.round(fixed.path.cost) : "none") +
         " avoiding " + avoid.map(a => [a.action, a.x, a.y].join("/")).join(" ") +
         " blocked " + [...blockedEdges].filter(([, until]) => until > turn).map(([k]) => k.split("/").slice(-3).join("/")).join(" "));
     // Entering water is a last resort: only after a dry connection here has failed.
-    const swimEntry = Boolean(ram[0x575]) ||
+    // The map having no dry way on from here for several turns counts as well.
+    if (fixed || dryMisses.room !== key) dryMisses = {room: key, turns: 0};
+    else if (state && !boss && !room.autoscroll && !room.movingPlatforms) dryMisses.turns++;
+    const swimEntry = Boolean(ram[0x575]) || dryMisses.turns >= 6 ||
       [...blockedEdges].some(([k, until]) => until > history.length && k.startsWith(key + "/"));
     const edge = fixed?.path.first,
       gate = fixed?.path.gate;
@@ -314,7 +321,10 @@ export async function openDirectedCourse(
             x: (barrier % state.graph.cols) * 16 + 8,
             y: Math.floor(barrier / state.graph.cols) * 16 + 8,
           }
-        : null);
+        // Standing on the floor under a hidden block the route needs solid.
+        : fixed?.block && !fixed.path.first
+          ? { name: "Bump the hidden block from below", kind: "vine" as const, x: fixed.block.x, y: fixed.block.y }
+          : null);
     if (resource) {
       await saveFork(live, probe, p);
       const path = await searchRoom(
@@ -897,6 +907,10 @@ export async function openDirectedCourse(
       } else if (witness.dead) {
         const loss = `Attempt ${attempt}, ${label(key)}: ${meta.selectedNumber ?? order} (${choice.kind ?? "explorer move"}) from ${location(from)} ended in death at ${location(to)}`;
         deaths.push(loss);
+        // Dying on a mapped connection is the strongest sign to go another
+        // way. It stays expensive well into the next life.
+        if (mappedEdge)
+          avoidedEdges.set(Object.values(mappedEdge).join("/"), {...mappedEdge, until: history.length + 300});
         if (attempt === attempts) outcome = loss + ". Final attempt.";
         else {
           attempt++;

@@ -19,7 +19,11 @@ import {
   footingPlatform,
   sectorRoute,
   exitFooting,
+  hiddenBlocks,
+  hiddenRuns,
+  withHiddenBumped,
   avoidCost,
+  HIDDEN,
   sectorVersion,
   tileMaterials,
   type SectorData,
@@ -323,7 +327,47 @@ export class CourseSectorRoutes {
       edits: best.changed.length,
     };
   }
-  route(
+  private bumpedGraphs = new Map<number, { from: SectorData; to: SectorData }>();
+  // The layout as it will be once its hidden blocks are solid.
+  private bumped(id: number) {
+    const from = this.active.get(id) ?? this.atlas.layouts[id].graph;
+    const cached = this.bumpedGraphs.get(id);
+    if (cached?.from === from) return cached.to;
+    const to = withHiddenBumped(from);
+    this.bumpedGraphs.set(id, { from, to });
+    return to;
+  }
+  // Hidden blocks are footing only after Mario bumps them from below. When
+  // the map has no way to the end as it stands, but would have one with the
+  // blocks solid, the next thing to do is go and bump the nearest one.
+  route(state, pose: Point, suit: number, held: boolean, memory, flightReady = false,
+      avoid: { room: string; action: string; x: number; y: number }[] = [], entry?: Point) {
+    if (!state) return null;
+    const live = (id: number) => this.active.get(id) ?? this.atlas.layouts[id].graph;
+    const search = (graphOf: (id: number) => SectorData, wanted?: Set<string>) =>
+      this.search(state, pose, suit, held, memory, flightReady, avoid, entry, graphOf, wanted);
+    const real = search(live);
+    if (real.complete) return real.first;
+    const hidden = this.atlas.layouts.map((_, id) => id).filter((id) => live(id).tiles.includes(HIDDEN));
+    if (!hidden.length || !search((id) => this.bumped(id)).complete) return real.first;
+    // Only the runs the finished route depends on: leave each one out in turn
+    // and see whether the way to the end survives.
+    const key = hidden.map((id) => id + ":" + live(id).tiles.join("")).join("|");
+    if (this.neededKey !== key) {
+      this.neededKey = key;
+      this.needed = new Set();
+      for (const id of hidden)
+        for (const run of hiddenRuns(live(id))) {
+          const without = withHiddenBumped(live(id), run);
+          if (!search((other) => (other === id ? without : this.bumped(other))).complete)
+            for (const cell of run) this.needed.add(id + "/" + cell);
+        }
+    }
+    return search(live, this.needed).bump?.first ?? real.first;
+  }
+  private neededKey = "";
+  private needed = new Set<string>();
+  private search(
     state,
     pose: Point,
     suit: number,
@@ -337,9 +381,11 @@ export class CourseSectorRoutes {
     // In a transit room Mario starts beside the pipe that brought him in.
     // Leaving through it returns him to where he came from on the map, so it
     // is the last choice among exits not yet tried.
-    entry?: Point,
+    entry: Point | undefined,
+    graphOf: (id: number) => SectorData,
+    // Hidden blocks worth bumping, as layout/cell.
+    wanted?: Set<string>,
   ) {
-    if (!state) return null;
     const queue = [{ id: state.id, point: pose, cost: 0, first: null }],
       seen = new Map(),
       layouts = this.atlas.layouts;
@@ -350,7 +396,7 @@ export class CourseSectorRoutes {
     // tight terrain, so such an exit is worth a physical search before Mario
     // goes back the way he came.
     let unreachedExit = false;
-    let entryFrontier = null;
+    let entryFrontier = null, bump = null;
     const near = (t) => Math.hypot(t.x - entry!.x, t.y - entry!.feet);
     const entryMouth = entry && (this.portals.get(state.id) ?? layouts[state.id].portals)
       .filter((t) => t.usable && near(t) < 160).sort((a, b) => near(a) - near(b))[0];
@@ -363,7 +409,7 @@ export class CourseSectorRoutes {
       if ((seen.get(key) ?? Infinity) <= n.cost) continue;
       seen.set(key, n.cost);
       const layout = layouts[n.id],
-        graph = this.active.get(n.id) ?? layout.graph;
+        graph = graphOf(n.id);
       const stalled = avoid.filter((a) => a.room === layout.key && a.action !== "reach");
       const test = (name, x, y) => {
         const path = sectorRoute(
@@ -386,6 +432,12 @@ export class CourseSectorRoutes {
       if (layout.card) {
         const r = test("goal card", layout.card.x, layout.card.feet);
         if (r && (!complete || r.cost < complete.cost)) complete = r;
+      }
+      for (const block of wanted ? hiddenBlocks(graph) : []) {
+        if (!wanted.has(n.id + "/" + (Math.floor(block.y / 16) * graph.cols + Math.floor(block.x / 16)))) continue;
+        const r = test("hidden block", block.stand.x, block.stand.feet);
+        if (r && (!bump || r.cost < bump.cost))
+          bump = n.first ? r : { cost: r.cost, first: { ...r.first, block: { x: block.x, y: block.y } } };
       }
       for (const t of this.portals.get(n.id) ?? layout.portals) {
         if (!t.usable) continue;
@@ -434,7 +486,7 @@ export class CourseSectorRoutes {
     // Two rooms joined by one door can each plan a way onward through that
     // door. After several trips the map is evidently wrong about what lies
     // beyond it, so hand the room to the explorer.
-    if (pick && !complete && memory.visits(layouts[state.id].key, pick.first) >= 4) return null;
-    return pick?.first ?? null;
+    const handOver = pick && !complete && memory.visits(layouts[state.id].key, pick.first) >= 4;
+    return { complete, bump, first: handOver ? null : pick?.first ?? null };
   }
 }

@@ -220,7 +220,8 @@ export function hasDoorFooting(target: StageTarget, cart: Buffer, vertical: bool
 }
 
 export function rankedStageTargets(room, cart: Buffer, pose, memory: EntranceMemory): StageTarget[] {
-  const targets = [...room.portals];
+  // A P-switch door is no target until the switch is running.
+  const targets = room.portals.filter(t => !t.dormant);
   if (room.goal?.name === "goal card") targets.unshift(room.goal);
   const columns = room.width / 16;
   return targets.filter(t => Number.isFinite(stageDistances(cart, columns, t, room.verticalRows)(pose.x, pose.feet, false)))

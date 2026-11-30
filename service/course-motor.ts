@@ -289,10 +289,17 @@ export function fixedRoom(packet) {
       landmarks.push({
         name,
         x: cart[i + 1] * 16 + 8,
-        y: cart[i + 2] * 16 + 8,
+        // The row is the low five bits; a boss entry can carry flags above them.
+        y: (cart[i + 2] & 31) * 16 + 8,
       });
   }
   const portals = [];
+  // A door that exists only while a P-switch is running is an object, not a
+  // tile. It is listed with the other exits and marked dormant until then.
+  for (let i = 0x1b41; i + 2 < 0x1bd0 && cart[i] !== 255; i += 3)
+    if (cart[i] === 8)
+      portals.push({ name: "door", junction: 3, x: cart[i + 1] * 16 + 8, y: (cart[i + 2] & 31) * 16 + 16,
+        hidden: true, dormant: r[0x567] === 0 });
   for (let col = 0; col < width / 16; col++)
     for (let row = 0; row < 27; row++) {
       const portal = portalAt(cart, r[0x70a], col, row);
@@ -426,7 +433,9 @@ function maneuvers(packet, room) {
       Math.floor((pose.feet - 24) / 16),
     ]) {
       const id = tileAt(cart, col, row);
-      if (id !== 0x43 && !(id === 0x42 && ram(packet)[0x70a] === 2)) continue;
+      const switchDoor = room.portals?.some((t) => t.hidden && !t.dormant &&
+        t.x === col * 16 + 8 && [t.y - 16, t.y].includes(row * 16));
+      if (!switchDoor && id !== 0x43 && !(id === 0x42 && ram(packet)[0x70a] === 2)) continue;
       const dx = col * 16 + 8 - pose.x,
         dir = dx >= 0 ? 128 : 64;
       for (const n of [

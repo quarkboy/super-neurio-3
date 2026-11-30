@@ -91,6 +91,8 @@ type Portal = {
   y: number;
   junction?: number;
   usable: boolean;
+  // Exists only while a P-switch is running.
+  hidden?: boolean;
   dest?: number;
   arrival?: Point;
 };
@@ -101,6 +103,10 @@ type Layout = {
   graph: SectorData;
   portals: Portal[];
   card?: Point;
+  // A fortress or airship ends at its boss, not at a card.
+  boss?: Point;
+  // The brick that holds a P-switch; the switch comes out on top of it.
+  pswitch?: { x: number; y: number };
 };
 type Atlas = { version: number; rom: string; stage: string; layouts: Layout[] };
 const folder = () =>
@@ -143,10 +149,15 @@ export async function prepareSectors(
       rows = room.verticalRows || 27,
       vertical = !!room.verticalRows;
     const tiles = tileMaterials(cart, cols, rows, vertical, r[0x70a]);
-    const portals = room.portals.map((t) => ({
+    const portals = room.portals.map(({ dormant, ...t }) => ({
       ...t,
-      usable: hasDoorFooting(t, cart, vertical),
+      usable: !t.hidden && hasDoorFooting(t, cart, vertical),
     }));
+    let pswitch;
+    for (let col = 0; col < cols && !pswitch; col++)
+      for (let row = 1; row < rows; row++)
+        if (stageTile(cart, col, row, vertical) === 0x70) { pswitch = { x: col * 16 + 8, y: row * 16 }; break; }
+    const boss = room.landmarks.find((t) => ["Boom Boom", "Koopaling", "Bowser"].includes(t.name));
     const key = JSON.stringify([
       room.key,
       tiles,
@@ -192,6 +203,8 @@ export async function prepareSectors(
       graph: buildSectors(cols, rows, tiles),
       portals,
       ...(card ? { card: { x: card.x, feet: card.y } } : {}),
+      ...(boss ? { boss: { x: boss.x, feet: boss.y + 8 } } : {}),
+      ...(pswitch ? { pswitch } : {}),
     });
     pending.push({ id, path, doorLinks: r[0x375] !== 0 });
     return id;
@@ -230,6 +243,14 @@ export async function prepareSectors(
     rmSync(temp, { force: true });
   }
   return data;
+}
+
+// A door can open in mid-air. Mario's first footing is whatever is below it.
+function settle(graph: SectorData, point: Point): Point {
+  const col = Math.floor(point.x / 16);
+  for (let row = Math.floor(point.feet / 16); row < graph.rows; row++)
+    if (graph.tiles[row * graph.cols + col] > 0) return { x: point.x, feet: row * 16 };
+  return point;
 }
 
 export class CourseSectorRoutes {
@@ -303,6 +324,13 @@ export class CourseSectorRoutes {
       if (!best || changed.length < best.changed.length)
         best = { id, layout, graph, tiles, changed };
     }
+    // Where the P-switch stands now: still in its brick, out and waiting, or spent.
+    const sw = best.layout.pswitch;
+    if (sw) {
+      const brick = stageTile(cart, sw.x >> 4, sw.y >> 4, best.layout.vertical),
+        above = stageTile(cart, sw.x >> 4, (sw.y >> 4) - 1, best.layout.vertical);
+      this.switches.set(best.id, brick === 0x70 ? "brick" : above === 0xf2 ? "out" : "spent");
+    }
     const graph = repairSectors(best.graph, best.tiles, best.changed);
     this.active.set(best.id, graph);
     if (room) {
@@ -315,7 +343,7 @@ export class CourseSectorRoutes {
           return {
             ...fixed,
             ...t,
-            usable: hasDoorFooting(t, cart, best.layout.vertical),
+            usable: (!t.hidden || !t.dormant) && hasDoorFooting(t, cart, best.layout.vertical),
           };
         }),
       );
@@ -349,6 +377,14 @@ export class CourseSectorRoutes {
     const real = search(live);
     if (real.complete) return real.first;
     const hidden = this.atlas.layouts.map((_, id) => id).filter((id) => live(id).tiles.includes(HIDDEN));
+    // The same idea for doors behind a P-switch: if the way to the end exists
+    // only with them open, go and release the switch, then stand on it.
+    // Each layout's switch opens only that layout's doors.
+    for (const sw of this.switchTargets(state.id, live)) {
+      if (!this.search(state, pose, suit, held, memory, flightReady, avoid, entry, live, undefined, sw.id).complete) continue;
+      const pick = this.search(state, pose, suit, held, memory, flightReady, avoid, entry, live, undefined, undefined, sw).extra;
+      if (pick) return pick.first;
+    }
     if (!hidden.length || !search((id) => this.bumped(id)).complete) return real.first;
     // Only the runs the finished route depends on: leave each one out in turn
     // and see whether the way to the end survives.
@@ -364,6 +400,26 @@ export class CourseSectorRoutes {
         }
     }
     return search(live, this.needed).bump?.first ?? real.first;
+  }
+  private switches = new Map<number, "brick" | "out" | "spent">();
+  // The next thing to do about a P-switch in any layout, nearest state first:
+  // bump its brick from below, or stand on the switch once it is out.
+  private switchTargets(current: number, live: (id: number) => SectorData) {
+    const targets = [];
+    for (const [id, layout] of this.atlas.layouts.entries()) {
+      const sw = layout.pswitch;
+      if (!sw || !layout.portals.some((t) => t.hidden)) continue;
+      const state = this.switches.get(id) ?? (id === current ? "spent" : "brick");
+      if (state === "out") targets.push({ id, name: "P-switch", x: sw.x, feet: sw.y - 16 });
+      if (state === "brick") {
+        const graph = live(id), col = sw.x >> 4;
+        for (let row = (sw.y >> 4) + 2; row <= (sw.y >> 4) + 5; row++) {
+          const tile = graph.tiles[row * graph.cols + col];
+          if (tile > 0) { targets.push({ id, name: "switch brick", x: sw.x, feet: row * 16, block: sw }); break; }
+        }
+      }
+    }
+    return targets;
   }
   private neededKey = "";
   private needed = new Set<string>();
@@ -385,6 +441,10 @@ export class CourseSectorRoutes {
     graphOf: (id: number) => SectorData,
     // Hidden blocks worth bumping, as layout/cell.
     wanted?: Set<string>,
+    // Count this layout's P-switch doors as open.
+    switchRunning?: number,
+    // One more place to price a way to, in one layout.
+    extraTarget?: { id: number; name: string; x: number; feet: number; block?: { x: number; y: number } },
   ) {
     const queue = [{ id: state.id, point: pose, cost: 0, first: null }],
       seen = new Map(),
@@ -396,7 +456,7 @@ export class CourseSectorRoutes {
     // tight terrain, so such an exit is worth a physical search before Mario
     // goes back the way he came.
     let unreachedExit = false;
-    let entryFrontier = null, bump = null;
+    let entryFrontier = null, bump = null, extra = null;
     const near = (t) => Math.hypot(t.x - entry!.x, t.y - entry!.feet);
     const entryMouth = entry && (this.portals.get(state.id) ?? layouts[state.id].portals)
       .filter((t) => t.usable && near(t) < 160).sort((a, b) => near(a) - near(b))[0];
@@ -429,9 +489,15 @@ export class CourseSectorRoutes {
           first: n.first ?? { name, x, y, path },
         };
       };
-      if (layout.card) {
-        const r = test("goal card", layout.card.x, layout.card.feet);
+      const end = layout.card ?? layout.boss;
+      if (end) {
+        const r = test(layout.card ? "goal card" : "boss", end.x, end.feet);
         if (r && (!complete || r.cost < complete.cost)) complete = r;
+      }
+      if (extraTarget?.id === n.id) {
+        const r = test(extraTarget.name, extraTarget.x, extraTarget.feet);
+        if (r && (!extra || r.cost < extra.cost))
+          extra = n.first || !extraTarget.block ? r : { cost: r.cost, first: { ...r.first, block: extraTarget.block } };
       }
       for (const block of wanted ? hiddenBlocks(graph) : []) {
         if (!wanted.has(n.id + "/" + (Math.floor(block.y / 16) * graph.cols + Math.floor(block.x / 16)))) continue;
@@ -440,7 +506,7 @@ export class CourseSectorRoutes {
           bump = n.first ? r : { cost: r.cost, first: { ...r.first, block: { x: block.x, y: block.y } } };
       }
       for (const t of this.portals.get(n.id) ?? layout.portals) {
-        if (!t.usable) continue;
+        if (!t.usable && !(switchRunning === n.id && t.hidden)) continue;
         const r = test(t.name, t.x, t.y);
         if (!r) {
           if (n.id === state.id && !n.first && !memory.visits(layout.key,t) && !memory.isArrivalReturn(layout.key,t))
@@ -476,7 +542,7 @@ export class CourseSectorRoutes {
         } else if (t.dest !== undefined && t.arrival)
           queue.push({
             id: t.dest,
-            point: t.arrival,
+            point: settle(graphOf(t.dest), t.arrival),
             cost: r.cost + 32,
             first: r.first,
           });
@@ -487,6 +553,6 @@ export class CourseSectorRoutes {
     // door. After several trips the map is evidently wrong about what lies
     // beyond it, so hand the room to the explorer.
     const handOver = pick && !complete && memory.visits(layouts[state.id].key, pick.first) >= 4;
-    return { complete, bump, first: handOver ? null : pick?.first ?? null };
+    return { complete, bump, extra, first: handOver ? null : pick?.first ?? null };
   }
 }

@@ -1558,6 +1558,9 @@ pub struct LayoutSpot {
     x: u16,
     feet: u16,
     script: Vec<(u8, u16)>,
+    // Another placement to continue from, in the same machine.
+    #[serde(default)]
+    then: Option<Box<LayoutSpot>>,
 }
 
 pub fn linked_layout(start: &ControlDeck, path: &[LayoutEntrance], spot: Option<&LayoutSpot>) -> Result<Vec<Snapshot>, String> {
@@ -1580,22 +1583,33 @@ pub fn linked_layout(start: &ControlDeck, path: &[LayoutEntrance], spot: Option<
     }
     let mut rooms = vec![snapshot(&deck)];
     if let Some(spot) = spot {
-        let x = spot.x.saturating_sub(8).to_le_bytes();
-        let y = spot.feet.saturating_sub(32).to_le_bytes();
-        let ram = deck.wram_mut();
-        let screens = u16::from(ram[0x22]) + 1;
-        let camera = spot.x.saturating_sub(128).min((screens * 256).saturating_sub(256)).to_le_bytes();
-        ram[0x90] = x[0];
-        ram[0x75] = x[1];
-        ram[0xa2] = y[0];
-        ram[0x87] = y[1];
-        ram[0xfd] = camera[0];
-        ram[0x12] = camera[1];
-        for &(mask, frames) in &spot.script {
-            for _ in 0..frames {
-                tick(&mut deck, mask)?;
+        // Let the level finish starting first; it places Mario itself once.
+        for _ in 0..120 {
+            tick(&mut deck, 0)?;
+            if deck.bus().peek(0xeb) != 0 {
+                break;
             }
-            rooms.push(snapshot(&deck));
+        }
+        let mut next = Some(spot);
+        while let Some(spot) = next {
+            let x = spot.x.saturating_sub(8).to_le_bytes();
+            let y = spot.feet.saturating_sub(32).to_le_bytes();
+            let ram = deck.wram_mut();
+            let screens = u16::from(ram[0x22]) + 1;
+            let camera = spot.x.saturating_sub(128).min((screens * 256).saturating_sub(256)).to_le_bytes();
+            ram[0x90] = x[0];
+            ram[0x75] = x[1];
+            ram[0xa2] = y[0];
+            ram[0x87] = y[1];
+            ram[0xfd] = camera[0];
+            ram[0x12] = camera[1];
+            for &(mask, frames) in &spot.script {
+                for _ in 0..frames {
+                    tick(&mut deck, mask)?;
+                }
+                rooms.push(snapshot(&deck));
+            }
+            next = spot.then.as_deref();
         }
     }
     Ok(rooms)

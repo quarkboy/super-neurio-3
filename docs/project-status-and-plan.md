@@ -93,11 +93,12 @@ A full rerun of all eight worlds at X = 90% with every fix below, ten lives and 
 | World 8 tank 2, battleship, airship | No verified clear | Boss detection gave up in one-screen deck rooms, so the orb was never seen. | Clear (life 1) |
 | 6-1 | Cleared on life 5, later died out | A jump rated safe hit a Ptooie’s spike ball every time; single forecasts used a fake frame-counter phase. | Clears (life 1) |
 | 7-8 | Died out near x = 2750 | Same forecast error. | Clears (life 4) |
+| 7-5 | Shuttled between pipes near x = 800 | The map read hidden coin blocks as open air, allowed low hops and walk-offs to travel as far as a full jump, and the motor could not lift grab blocks. Both time-ups came from repeating the same dead ends. | Clears (life 1, 302 decisions, 19,198 of about 22,600 frames on the clock) |
 | 5-tower-up | Stuck in a pipe loop | Went back down the arrival pipe instead of searching for the unused exit, then had no way to use the vine in the sky room. | Clears (life 1) |
 
 ### Still open
 
-Eleven courses do not clear. 7-2 and 5-tower-up were fixed after the rerun above and each clears on the first life.
+Ten courses do not clear. 7-2, 5-tower-up and 7-5 were fixed after the rerun above and each clears on the first life.
 
 | Stage | What happens | What it appears to need |
 |---|---|---|
@@ -105,7 +106,6 @@ Eleven courses do not clear. 7-2 and 5-tower-up were fixed after the rerun above
 | 6-5 | Loops between the pipes at x ≈ 496 and x ≈ 1680. | Not examined; this stage is known for needing flight. |
 | 7-1, 7-6 | Vertical rooms; 7-6 has screen wrap. | Not examined. |
 | 7-4 | Dies out in its second, underwater room. | Not examined. |
-| 7-5 | Follows its mapped route to the last stretch, then stalls in a pocket where a Spiny patrols. | Hidden coin blocks (tile $44). They let Mario fall through, stop a rising jump and turn solid when bumped. The map treats them as open air, so its route jumps up through them. Two sets must be bumped: one on the upper level to reach the rightmost pipe, and one below it that becomes the bridge to the exit. The grab-block wall on the upper level is the way down to the second set. |
 | 7-7 | Loops near x = 1850. | Not examined; this stage is known for needing a star run. |
 | 7-9 | A girder maze. Cleared once on its third life after 657 decisions; did not clear in 700 on a later run. | Three links on the real route are missing from the platform map, so the explorer has to find them physically: a drop off the very lip of a girder, and two jumps up through one-tile holes. |
 | 7-fort-1 | Wanders between x = 500 and x = 1250. | Not examined; this stage is known for needing flight. |
@@ -130,6 +130,9 @@ Eleven courses do not clear. 7-2 and 5-tower-up were fixed after the rerun above
 - **Hidden blocks.** Invisible coin, 1-up and note blocks (tiles $44–$46) let Mario fall through, stop a rising jump, and turn solid when bumped. The map used to read them as open air. It now refuses upward passage through them, and when it has no way to the end as it stands but would have one with them solid, it sends Mario under the nearest block the route depends on to bump it. It finds those by leaving each run of blocks out in turn. [Platform sectors](../service/platform-sectors.ts) · [Sector routes](../scripts/course-sectors.ts)
 - **Jump reach from air time.** The map capped every jump at about 144 px across whatever its height. Measured in the game, a standing jump of 20, 33, 47, 60 and 70 px is in the air for 25, 33, 41, 49 and 56 frames, about 12.5 + 0.62 × height. Reach is now 2.5 px a frame of air time, so a low hop under a ceiling spans about 73 px. This removed ten impossible jumps from 3-4 alone, including the one over its pond; the director now also lets Mario swim once the map has had no dry way on for six turns. A 68 px jump height was added for a four-tile step under a low ceiling.
 - **Dropping off a lip.** The map refused a plain walk-off when the lower platform starts exactly at the edge of the upper one.
+- **Walk-off reach.** A walk-off now gets only the time it takes to fall that far, so it cannot drift 72 px while dropping one tile.
+- **Grab blocks in the motor.** Only the explorer could lift a grab block. The motor’s own menu now offers it wherever one is within reach. [Motor](../service/course-motor.ts)
+- **Stalls are remembered for the session.** A stalled connection used to be avoided for 150 decisions, so each new life relearned it and ran out the clock.
 - **Dying on a mapped connection** makes it expensive for the next 300 decisions, so the next life goes another way if the map has one.
 - **Giant Land exit pipe.** The sideways exit in World 4 uses its own tiles and is now recognized. [Portals](../service/course-motor.ts)
 - **Autoscroll.** Three changes: heading for a drop-off edge counts as lining up the takeoff while Mario stands directly above the lower deck; a “back up, then take a running jump” move exists for ledges higher than a standing jump; and when the quick menu’s best suggestion only holds position, the full planner is used if it can offer a rehearsed route through the scrolling room. [Scroll goals](../scripts/course-goals.ts) · [Quick menu](../scripts/course-decision-menu.ts) · [Verified planner](../scripts/verified-course.ts)

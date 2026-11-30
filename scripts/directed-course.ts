@@ -156,8 +156,8 @@ export async function openDirectedCourse(
   // Each block lapses after a while so the mapped route is tried again if the
   // explorer found nothing better.
   let blockedEdges = new Map<string, number>();
-  // A stalled connection is first routed around inside the map, for much
-  // longer, so a detour through other rooms has time to pass it.
+  // A stalled connection is first routed around inside the map, for the rest
+  // of the session, so later lives do not spend their clock relearning it.
   // Where this stage began, for telling a transit room's entry pipe from its exit.
   const entryRoom = roomKey(p), entryPoint = position(p);
   // The mapped connection Mario was on when the turn began, in case he dies on it.
@@ -234,7 +234,8 @@ export async function openDirectedCourse(
         stalledEdges.delete(edgeKey);
         // Ask the map for another way first. Only when it has none does the
         // explorer take over the room for a while.
-        const stalled = {...firstEdge(fixed), until: turn + 150};
+        // What the level taught on one life holds for the rest of the session.
+        const stalled = {...firstEdge(fixed), until: Infinity};
         avoidedEdges.set(edgeKey, stalled);
         const detour = mapped([...avoid, stalled]);
         if (detour && firstKey(detour) !== edgeKey) {

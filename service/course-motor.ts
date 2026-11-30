@@ -514,6 +514,13 @@ function maneuvers(packet, room) {
         add("grab vine", [...repeat(dir, walk), ...repeat(1, 12), ...repeat(17, 40)], true);
       }
     }
+    // A grab block comes away on a fresh B press while Mario touches it,
+    // and is thrown when B is released.
+    for (const dir of [128, 64]) {
+      const sign = dir === 128 ? 1 : -1, col = Math.floor(pose.x / 16), row = Math.floor(pose.feet / 16);
+      if ([0, 1, 2].some((dx) => [-2, -1, 0].some((dy) => tileAt(cart, col + sign * dx, row + dy) === 0x32)))
+        add("lift grab block", Array.from({ length: 5 }, () => [...repeat(dir, 4), ...repeat(dir | 2, 4)]).flat());
+    }
     for (const brick of vineBlocks(cart, room.width / 16)) {
       const dx = brick.x - pose.x, below = pose.feet - brick.y - 16;
       if (Math.abs(dx) > 84 || below < 12 || below > 96) continue;
@@ -1598,6 +1605,15 @@ export async function menu(
     .subarray(0x1d80, 0x1d9c)
     .filter(Boolean).length;
   const vineBricks = r[0x3ef] ? [] : vineBlocks(beforeCart, room.width / 16);
+  // Grab blocks within a few tiles of Mario; a lift removes one from the map.
+  const grabCount = (c: Buffer) => {
+    let n = 0;
+    for (let col = Math.floor(pose.x / 16) - 3; col <= Math.floor(pose.x / 16) + 3; col++)
+      for (let row = Math.floor(pose.feet / 16) - 3; row <= Math.floor(pose.feet / 16); row++)
+        if (tileAt(c, col, row) === 0x32) n++;
+    return n;
+  };
+  const grabBlocksBefore = r[0x3ef] ? 0 : grabCount(beforeCart);
   const beforeSuit = r[0xed];
   const beforeQueueSuit = r[0x578] & 0x0f;
   const beforeFlashInv = r[0x552];
@@ -1623,6 +1639,7 @@ export async function menu(
     // A bumped vine brick turns into a used block and the vine grows from it.
     const sproutedVine = !change && vineBricks.some((b) => tileAt(endCart, b.x >> 4, b.y >> 4) !== VINE_BLOCK);
     const onVine = !change && endRam[CLIMBING] !== 0;
+    const liftedBlock = !change && m.kind === "lift grab block" && grabCount(endCart) < grabBlocksBefore;
     const canBreakBrick =
       m.kind.startsWith("kick shell") ||
       m.kind.startsWith("tail ") ||
@@ -1767,6 +1784,7 @@ export async function menu(
       !transition &&
       !hitQBlock &&
       !sproutedVine &&
+      !liftedBlock &&
       !brokeBrick &&
       !pickedUpShell &&
       !kickedShell &&
@@ -1793,6 +1811,8 @@ export async function menu(
                   ? "kick_shell"
                 : sproutedVine
                   ? "vine"
+                : liftedBlock
+                  ? "grab"
                 : hitQBlock
                   ? "qblock"
                   : m.kind === "wait"
@@ -1814,6 +1834,7 @@ export async function menu(
       risk,
       hitQBlock,
       sproutedVine,
+      liftedBlock,
       brokeBrick,
       kick,
       pickedUpShell,
@@ -1840,6 +1861,8 @@ export async function menu(
                     ? m.kind
                     : sproutedVine
                       ? "Bump the brick; a vine grows from it"
+                    : liftedBlock
+                      ? "Lift the grab block out of the way"
                     : hitQBlock
                       ? m.kind.startsWith("jump out") || m.kind.startsWith("swim ")
                         ? m.kind + " + hit ? block"
@@ -2180,6 +2203,7 @@ export async function menu(
             v.powerupGain ||
             v.hitQBlock ||
             v.sproutedVine ||
+            v.liftedBlock ||
             v.brokeBrick ||
             v.pickedUpShell ||
             v.stunnedNewShell ||

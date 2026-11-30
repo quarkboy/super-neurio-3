@@ -2,7 +2,7 @@ import { stageTile } from "./stage-routes.ts";
 
 // Immutable cache format. Each edge is tagged for every form that can use it.
 // Suits with the same body size share the flood fill and motion samples.
-export const sectorVersion = 13;
+export const sectorVersion = 14;
 const AIR = 0,
   LEDGE = 1,
   SOLID = 2,
@@ -249,11 +249,12 @@ function connections(
       // 12.5 + 0.62 × height frames, plus the extra fall to a lower landing at
       // 4.3 px a frame, and Mario covers at most 2.5 px a frame without a
       // long run-up. A low hop cannot span what a full jump can.
-      const airFrames = 12.5 + 0.62 * apex + dy / 4.3;
+      // A walk-off only has the time it takes to fall, from rest at 5/16 px a frame squared.
+      const airFrames = apex ? 12.5 + 0.62 * apex + dy / 4.3 : Math.sqrt(6.4 * Math.max(0, dy));
       if (
         !flight &&
         (dy < -apex ||
-          Math.abs(dx) > Math.min(196, 144 + Math.max(0, dy) * 0.6, apex ? 2.5 * airFrames + 8 : Infinity))
+          Math.abs(dx) > Math.min(196, 144 + Math.max(0, dy) * 0.6, apex || dy > 0 ? 2.5 * airFrames + 8 : Infinity))
       )
         continue;
       if (!apex && (dy < 0 || (dy > 0 && Math.abs(dx) < 8))) continue;

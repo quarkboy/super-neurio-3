@@ -93,17 +93,23 @@ A full rerun of all eight worlds at X = 90% with every fix below, ten lives and 
 
 ### Still open
 
-| Stage | What happens |
-|---|---|
-| 5-tower-up | Stalls in the sky room under a ceiling pipe at (560, 80). |
-| 6-2 | Autoscroll with cloud lifts. Dies at a column near x = 650 and again near x = 1100–1180; the static platform map has no route because lifts bridge the gaps. |
-| 6-5 | Loops between the pipes at x ≈ 496 and x ≈ 1680. |
-| 7-1, 7-6 | Vertical rooms; 7-6 has screen wrap. |
-| 7-2, 7-5, 7-7, 7-9, 7-fort-1 | Loop or wander until the cap. |
-| 7-4 | Dies out in its second, underwater room. |
-| 8-bowser, 8-fort-1 | Loop near x = 300; re-enter the door at x = 560. |
+Twelve courses do not clear. 7-2 was fixed after the rerun above and clears on the first life.
 
-Several of these probably need abilities the director does not have, such as flight (6-5, 7-fort-1), a star run (7-7) or screen wrap (7-1, 7-6). That has not been confirmed stage by stage.
+| Stage | What happens | What it appears to need |
+|---|---|---|
+| 5-tower-up | Reaches the sky room and stalls under a ceiling pipe at (560, 80). | Vine climbing. A brick below the pipe is tile $6F, the game’s brick with a vine; the director has no move for hitting it or for climbing the vine ($85). |
+| 6-2 | Autoscroll with cloud lifts. Dies at a column near x = 650 and again near x = 1100–1180. | Riding lifts. The static platform map has no route because lifts bridge the gaps. Three attempts at this broke both airships and were removed. |
+| 6-5 | Loops between the pipes at x ≈ 496 and x ≈ 1680. | Not examined; this stage is known for needing flight. |
+| 7-1, 7-6 | Vertical rooms; 7-6 has screen wrap. | Not examined. |
+| 7-4 | Dies out in its second, underwater room. | Not examined. |
+| 7-5 | Shuttles between pipes near x = 800. | Better exploration of a pipe maze. |
+| 7-7 | Loops near x = 1850. | Not examined; this stage is known for needing a star run. |
+| 7-9 | Slow pipe maze. Cleared once on its third life after 657 decisions; did not clear in 700 on a later run. | More decisions, or better maze exploration. |
+| 7-fort-1 | Wanders between x = 500 and x = 1250. | Not examined; this stage is known for needing flight. |
+| 8-bowser | Reaches Bowser’s room, then moves between safe spots until the cap. | A tactic for the fight. The director has none. |
+| 8-fort-1 | Uses the door at x = 552 about 330 times. | Better exploration of a door maze. In the first room that door opens into a sealed cell, so it is a dead end; the explorer keeps choosing it because it is the only exit it can reach within its search budget. |
+
+“Known for needing” is from general knowledge of the game, not from examining the run.
 
 ### Fixes from the survey
 
@@ -113,6 +119,7 @@ Several of these probably need abilities the director does not have, such as fli
 - **Unused exits.** If the platform map cannot reach an exit that has never been used, the director searches for it physically before going back through the arrival pipe. [Sector routes](../scripts/course-sectors.ts)
 - **Exact single forecasts.** A lone forecast used to run from a fixed fake random seed and a fake value of the game’s frame counter. Several enemies time themselves from that counter, so the forecast had them at the wrong phase on every life: on 6-1 a jump rated safe hit a Ptooie’s spike ball each time. A lone forecast now runs from the live random pool and frame counter. Beside a recognized random enemy the director still runs four forecasts from generated seeds, never the live one, and the two kinds are cached separately. 6-1 went from dying out to a first-life clear, and World 3 from 8 deaths to none. [Seeding](../src/course_probe.rs)
 - **Death memory.** A move that already killed Mario from the same spot on an earlier life is marked dangerous on later lives. [Director](../scripts/directed-course.ts)
+- **Used exits.** The director no longer goes back and forth through a pipe it has used twice, and it treats a stalled direct exit target like a stalled connection. On 7-2 the map said a hanging pipe could be entered from the ledge beside it, when Mario has to drop to the floor below and jump up into it. [Sector routes](../scripts/course-sectors.ts)
 - **Giant Land exit pipe.** The sideways exit in World 4 uses its own tiles and is now recognized. [Portals](../service/course-motor.ts)
 - **Autoscroll.** Three changes: heading for a drop-off edge counts as lining up the takeoff while Mario stands directly above the lower deck; a “back up, then take a running jump” move exists for ledges higher than a standing jump; and when the quick menu’s best suggestion only holds position, the full planner is used if it can offer a rehearsed route through the scrolling room. [Scroll goals](../scripts/course-goals.ts) · [Quick menu](../scripts/course-decision-menu.ts) · [Verified planner](../scripts/verified-course.ts)
 - **Rising Boo room.** Its floor is drawn as a separate layer like the spiked-ceiling rooms and is now handled the same way; the rise is treated as finished within a tile of the top. [Scroll modes](../service/smb3.ts)

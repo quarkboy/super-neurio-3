@@ -21,6 +21,10 @@ pub struct Maneuver {
     check_next: bool,
     #[serde(default)]
     immediate_evasion: bool,
+    // Accept swim strokes as the continuation after this move. The director
+    // sets it once Mario is already in water or has no dry way forward.
+    #[serde(default)]
+    swim_follow: bool,
     #[serde(default)]
     prune_resting: bool,
     // Stop after demonstrating a landing in familiar terrain, even when
@@ -185,7 +189,7 @@ struct Follow {
 
 fn moving_ceiling(d: &Fork) -> bool {
     let b = d.bus();
-    b.peek(0x100) == 0xa0 && b.peek(0x70a) != 0 && b.peek(0x3de) == 0 && b.peek(0x7a01) == 3
+    b.peek(0x100) == 0xa0 && b.peek(0x70a) != 0 && b.peek(0x3de) == 0 && matches!(b.peek(0x7a01), 3 | 4)
 }
 fn static_feet(d: &Fork) -> bool {
     if !stable(d) || on_deck(d) {
@@ -208,7 +212,7 @@ fn static_feet(d: &Fork) -> bool {
 
 // Count tested single-move continuations. Keep the actual inputs for a witness
 // so it can be selected at the following decision, even after menu grouping.
-fn followups(d: &Fork, lanes: usize, known: Option<[i32; 2]>, safe_wait: Option<usize>, immediate_evasion: bool, threatened: bool, trace: MoveTrace) -> Result<Follow, String> {
+fn followups(d: &Fork, lanes: usize, known: Option<[i32; 2]>, safe_wait: Option<usize>, immediate_evasion: bool, threatened: bool, swim: bool, trace: MoveTrace) -> Result<Follow, String> {
     let mut result = Follow {
         wait_frames: 0,
         jump_frames: 0,
@@ -258,7 +262,7 @@ fn followups(d: &Fork, lanes: usize, known: Option<[i32; 2]>, safe_wait: Option<
     // settle there. Repeated swim strokes are the continuation: count one as an
     // exit when Mario has been in the water and is unharmed after 72 frames.
     // Strokes at the surface bob him out of the water for a few frames.
-    if d.bus().peek(0x575) != 0 || threatened {
+    if swim && (d.bus().peek(0x575) != 0 || threatened) {
         for dir in [128u8, 0, 64] {
             let mut timing = trace.trial("escape", None);
             let mut probe = d.clone();
@@ -930,7 +934,7 @@ fn finish_forecast(
                 None
             };
             Some(followups(d, follow_lanes, known, known_wait.or(neutral.safe_wait), m.immediate_evasion,
-                neutral.death.is_some() || neutral.damage.is_some(), trace)?)
+                neutral.death.is_some() || neutral.damage.is_some(), m.swim_follow, trace)?)
         } else {
             None
         },

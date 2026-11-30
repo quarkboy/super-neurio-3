@@ -1073,7 +1073,7 @@ export async function menu(
   noLookahead = false,
   pruneResting = false,
   predictMotion = false,
-  options: { motionPolicy?: LiveMotionPolicy; groundSpeedPauses?: boolean } = {},
+  options: { motionPolicy?: LiveMotionPolicy; groundSpeedPauses?: boolean; swimEntry?: boolean } = {},
 ) {
   const start = performance.now(),
     moves = maneuvers(packet, room),
@@ -1999,6 +1999,8 @@ export async function menu(
         jump: false,
         check_next: true,
         immediate_evasion: incomingGroundThreat(ram(v.p)),
+        // Swimming counts as a way on once Mario is in water or dry routes have failed.
+        swim_follow: Boolean(r[0x575] || options.swimEntry),
         prune_resting: canUseNeutral && !hasRngActor(v.p),
         first_known_escape: pruneResting && effectiveRngSamples > 1 && !!known,
         known_landing_x: known && [known.minX, known.maxX],

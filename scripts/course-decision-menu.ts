@@ -546,6 +546,15 @@ export function quickMenu(session, stage, prior) {
           byId.get("launchJump").pauseOnFooting = true;
         }
       }
+      // A ledge more than a standing jump above needs speed. Pinned against
+      // its wall, Mario has to back off first to get any.
+      if (scrollPoint && scrollPoint.y < pos.feet-56 && routePointVisible(scrollPoint,pos)) {
+        for (const back of [14, 24]) {
+          add("runUp"+back, "Back up, then take a running jump " + (dir === 128 ? "right" : "left"),
+            [...hold(back,other | 2), ...hold(back+8,dir | 2), ...hold(36,dir | 3), ...hold(40,dir | 2)]);
+          byId.get("runUp"+back).pauseOnFooting = true;
+        }
+      }
       add("jump", "Jump " + (dir === 128 ? "right" : "left"), [...release, ...hold(38-release.length,dir | 3)]);
       add("jumpBrake", "Jump " + (dir === 128 ? "right, then steer left" : "left, then steer right"),
         [...release, ...hold(22,dir | 3), ...hold(66,other)]);
@@ -786,6 +795,7 @@ export async function enrichQuick(v, host, p, samples, until, current, reviewCon
         stop_on_shell_brick: m.kick?.slot,
         skip_onward: true,
         check_next: landing,
+        swim_follow: Buffer.from(p.ram, "base64")[0x575] !== 0,
         immediate_evasion: landing,
         scroll_window: neutral || !!m.witness?.release || id.startsWith("sand"),
         prune_resting: true,

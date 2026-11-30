@@ -60,43 +60,62 @@ A mock responder stands in for Gary to test the director without a model. It pic
 
 The table is the first survey, before the fixes below. Worlds 4–8 ran with a 1,000-decision cap per stage, and Worlds 5–8 ran while fixes were being made, so later worlds include some of them.
 
-### Courses the first survey did not clear
+### After the fixes
 
-“Stuck” means the stage hit the decision cap, usually looping in one place until the timer ran out. “Died out” means all ten lives were lost.
+A full rerun of all eight worlds at X = 90% with every fix below, ten lives and a 600-decision cap per stage:
 
-| Stage | Result | What happened | Status |
+| World | Courses cleared | On the first life | Not cleared |
 |---|---|---|---|
-| 3-4 | Stuck | Looped near x = 975 beside a floorless pond, then timed out. | Fixed: clears on life 1, 3 and 1 across three seeds. |
-| 3-8 | Died out | Ten deaths around the water. | Fixed: clears on the first life. |
-| 4-1 | Stuck | Aimed for a ceiling pipe; never saw the Giant Land exit pipe. | Fixed: clears on the first life. |
-| 4-5 | Stuck | Same exit pipe. | Fixed: clears on the first life. |
-| 5-tower-up | Stuck | Loops through the pipe at x = 464. | Open |
-| 6-2 | Died out | Deaths during autoscroll, last at x ≈ 650. | Open |
-| 6-5 | Stuck | Loops between the pipes at x ≈ 496 and x ≈ 1680. | Open |
-| 6-fort-3 | Stuck | Waits at (144, 176). | Open |
-| 7-1 | Stuck | Vertical pipe maze; stalls near the bottom. | Open |
-| 7-2 | Stuck | Loops near x = 1240. | Open |
-| 7-4 | Died out | Deaths in the second, underwater room. | Open |
-| 7-5 | Stuck | Loops through the pipe at x = 800. | Open |
-| 7-6 | Stuck | Vertical room with screen wrap. | Open |
-| 7-7 | Stuck | Loops near x = 1850. | Open |
-| 7-8 | Died out | Deaths near x = 2750. | Open |
-| 7-fort-1 | Stuck | Wanders between x = 500 and x = 1250. | Open |
-| 8-airship, 8-battleship, 8-tank-2 | No verified clear | Reached the end and returned to the map, but the runner did not recognize a clear. | Open |
-| 8-bowser | Stuck | Loops near x = 300. | Open |
-| 8-fort-1 | Stuck | Re-enters the door at x = 560. | Open |
+| 1 | 10 of 10 | 8 | — |
+| 2 | 12 of 12 | 10 | — |
+| 3 | 14 of 14 | 10 | — |
+| 4 | 12 of 12 | 11 | — |
+| 5 | 16 of 17 | 14 | tower-up (stuck) |
+| 6 | 14 of 17 | 11 | 6-1 and 6-2 (died out), 6-5 (stuck) |
+| 7 | 5 of 14 | 3 | 7-1, 7-2, 7-5, 7-6, 7-7, 7-9, fortress 1 (stuck); 7-4, 7-8 (died out) |
+| 8 | 9 of 11 | 7 | Bowser’s castle and fortress 1 (stuck) |
 
-Stages that cleared but used many lives: 3-3 (4), World 3 airship (7, now 1 after a fix), 6-1 (5), 6-7 (7).
+“Stuck” means the stage hit the decision cap. “Died out” means all ten lives were lost. 7-9 cleared in the first survey on its third life after 657 decisions, so here it is stopped by the lower cap. 6-1 cleared on its fifth life in the first survey and died out in this one. [Results](../run/mock-full2)
+
+### What was wrong in the first survey
+
+| Stage | First survey | Cause | Now |
+|---|---|---|---|
+| 3-4 | Stuck near x = 975 | A floorless pond that every move into was rated fatal. | Clears (life 1) |
+| 3-8 | Died out | Same water rating. | Clears (life 1) |
+| World 3 airship | 6 deaths at a mast | Never dropped to the lower deck. | Clears (life 1) |
+| 4-1, 4-5 | Stuck | The Giant Land exit pipe was not recognized. | Clear (life 1) |
+| 6-fort-3 | Stuck at (144, 176) | The rising Boo room floor was read as mid-air, so the door was never offered. | Clears (life 1) |
+| World 8 tank 2, battleship, airship | No verified clear | Boss detection gave up in one-screen deck rooms, so the orb was never seen. | Clear (life 1) |
+| 5-tower-up | Stuck in a pipe loop | Went back down the arrival pipe instead of searching for the unused exit. | Gets one room further, then stuck in the sky section |
+
+### Still open
+
+| Stage | What happens |
+|---|---|
+| 5-tower-up | Stalls in the sky room under a ceiling pipe at (560, 80). |
+| 6-1 | Dies out. Not yet examined. |
+| 6-2 | Autoscroll with cloud lifts. Dies at a column near x = 650 and again near x = 1100–1180; the static platform map has no route because lifts bridge the gaps. |
+| 6-5 | Loops between the pipes at x ≈ 496 and x ≈ 1680. |
+| 7-1, 7-6 | Vertical rooms; 7-6 has screen wrap. |
+| 7-2, 7-5, 7-7, 7-9, 7-fort-1 | Loop or wander until the cap. |
+| 7-4, 7-8 | Die out (underwater room; near x = 2750). |
+| 8-bowser, 8-fort-1 | Loop near x = 300; re-enter the door at x = 560. |
+
+Several of these probably need abilities the director does not have, such as flight (6-5, 7-fort-1), a star run (7-7) or screen wrap (7-1, 7-6). That has not been confirmed stage by stage.
 
 ### Fixes from the survey
 
-- **Floorless water.** Releasing the buttons in water with no floor is fatal, and no jump can settle there, so every move into such water was rated a trap. The landing check now accepts repeated swim strokes as the continuation. [Landing check](../src/course_probe.rs)
+- **Floorless water.** Releasing the buttons in water with no floor is fatal, and no jump can settle there, so every move into such water was rated a trap. The landing check now accepts repeated swim strokes as the continuation, but only once Mario is already in water or a dry connection has failed; crediting it everywhere sent him into Boss Bass water. [Landing check](../src/course_probe.rs)
 - **Leaving water quickly.** Short leap-out-of-water moves were added so Mario can leave before a patrolling fish arrives. [Swim moves](../service/course-motor.ts)
-- **Impossible mapped jumps.** When Mario makes no progress on a platform connection for several turns, the director stops following it and asks the explorer for a route. [Director](../scripts/directed-course.ts)
+- **Impossible mapped jumps.** When twelve of the last sixteen decisions started on the same platform connection from within a few tiles, the director stops following it for a while and asks the explorer for a route. [Director](../scripts/directed-course.ts)
+- **Unused exits.** If the platform map cannot reach an exit that has never been used, the director searches for it physically before going back through the arrival pipe. [Sector routes](../scripts/course-sectors.ts)
 - **Giant Land exit pipe.** The sideways exit in World 4 uses its own tiles and is now recognized. [Portals](../service/course-motor.ts)
-- **Dropping during autoscroll.** Heading for the edge that leads down to a lower deck now counts as lining up the takeoff. [Scroll goals](../scripts/course-goals.ts)
+- **Autoscroll.** Three changes: heading for a drop-off edge counts as lining up the takeoff while Mario stands directly above the lower deck; a “back up, then take a running jump” move exists for ledges higher than a standing jump; and when the quick menu’s best suggestion only holds position, the full planner searches the scrolling room for a route. [Scroll goals](../scripts/course-goals.ts) · [Quick menu](../scripts/course-decision-menu.ts) · [Verified planner](../scripts/verified-course.ts)
+- **Rising Boo room.** Its floor is drawn as a separate layer like the spiked-ceiling rooms and is now handled the same way; the rise is treated as finished within a tile of the top. [Scroll modes](../service/smb3.ts)
+- **World 8 deck rooms.** Boss detection falls through to Boom Boom when a one-screen deck room has no Koopaling. [Boss detection](../service/course-motor.ts)
 
-N-Spade always ends as a lost game because the director does not track the cards. The first World 3 survey showed nearly every death on option 1: the director either recommended a move it had marked fatal or left one first when it had no suggestion.
+N-Spade always ends as a lost game because the director does not track the cards. Many deaths in the first survey were on option 1: the director either recommended a move it had marked fatal or left one first when it had no suggestion.
 
 ## Open milestones
 

@@ -77,6 +77,9 @@ export function takeoffGain(goal, from, c) {
   // lower one. Either way the first move heads for the graph's launch point.
   if (goal?.kind !== "scroll-platform" || !Number.isFinite(target?.launchX) ||
       Math.abs(from.feet-target.y) < 16 || !c.end || Math.abs(c.end.feet-from.feet)>4) return 0;
+  // Dropping needs a detour only while Mario stands directly over the lower
+  // deck. From beside it, moving toward the deck is already progress.
+  if (target.y > from.feet && !(from.x >= target.left && from.x <= target.right)) return 0;
   return Math.abs(from.x-target.launchX)-Math.abs(c.end.x-target.launchX);
 }
 

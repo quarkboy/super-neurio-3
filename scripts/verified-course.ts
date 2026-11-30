@@ -46,7 +46,12 @@ export async function openVerifiedCourse(live, probe, stage, options, compact = 
         await enrichQuick(quick, live, packet, options.samples, Infinity, () => true, true);
         searchReview = quick.searchReview;
         presentMenu(quick, packet, [], compact, stage.id, history);
-        if (!quick.noSuggestion) {
+        // A quick suggestion that only holds position leaves Mario waiting for
+        // the scroll to crush him against whatever blocks the way. Let the full
+        // planner search the scrolling room for a real route instead.
+        const idle = /^(holds position|moves away from route point)$/
+          .test(quick.considered?.[quick.recommended]?.goalRating ?? "");
+        if (!quick.noSuggestion && !idle) {
           view = quick;
           view.preparationSource = "verified follow-ups";
         } else if (key && searchReview?.checked === searchReview?.available && searchReview?.checked > 0) {

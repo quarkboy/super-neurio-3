@@ -152,15 +152,17 @@ export async function openDirectedCourse(
   // built from terrain alone; water, hidden footing or a missing run-up can
   // make a mapped jump impossible. After several turns without getting closer
   // the director stops following that connection and asks the explorer instead.
-  let stalledEdges = new Map<string, {turns: number; best: number}>();
-  let blockedEdges = new Set<string>();
+  let stalledEdges = new Map<string, {turn: number; x: number; feet: number}[]>();
+  // Each block lapses after a while so the mapped route is tried again if the
+  // explorer found nothing better.
+  let blockedEdges = new Map<string, number>();
   function planningState() {
     return {advisor, sectors, atlas, seen, seekingShellGate, previousSource, roomNames, stalledEdges, blockedEdges};
   }
   function restorePlanning(s) {
     ({advisor, sectors, atlas, seen, seekingShellGate, previousSource, roomNames} = s);
     stalledEdges = s.stalledEdges ?? new Map();
-    blockedEdges = s.blockedEdges ?? new Set();
+    blockedEdges = s.blockedEdges ?? new Map();
   }
   if (checkpoint) {
     restorePlanning(checkpoint.planning);
@@ -200,13 +202,24 @@ export async function openDirectedCourse(
     if (fixed?.path.first) {
       const first = fixed.path.first;
       const edgeKey = [key, first.action, first.x, first.y].join("/");
-      const distance = Math.hypot(first.x - pose.x, first.y - pose.feet);
-      const record = stalledEdges.get(edgeKey) ?? {turns: 0, best: Infinity};
-      stalledEdges.set(edgeKey, record);
-      if (distance < record.best - 8) Object.assign(record, {turns: 0, best: distance});
-      else if (++record.turns > 6) blockedEdges.add(edgeKey);
-      if (blockedEdges.has(edgeKey)) fixed = null;
+      // Stalled means twelve of the last sixteen decisions started on this
+      // connection from within a few tiles of each other. A long approach or
+      // a detour around terrain keeps moving and never qualifies.
+      const turn = history.length;
+      const visits = (stalledEdges.get(edgeKey) ?? []).filter(v => v.turn > turn - 16);
+      visits.push({turn, x: pose.x, feet: pose.feet});
+      stalledEdges.set(edgeKey, visits);
+      const span = (pick: (v) => number) => Math.max(...visits.map(pick)) - Math.min(...visits.map(pick));
+      if (visits.length >= 12 && span(v => v.x) < 112 && span(v => v.feet) < 96) {
+        blockedEdges.set(edgeKey, turn + 25);
+        stalledEdges.delete(edgeKey);
+      }
+      if ((blockedEdges.get(edgeKey) ?? -1) > turn) fixed = null;
+      else blockedEdges.delete(edgeKey);
     }
+    // Entering water is a last resort: only after a dry connection here has failed.
+    const swimEntry = Boolean(ram[0x575]) ||
+      [...blockedEdges].some(([k, until]) => until > history.length && k.startsWith(key + "/"));
     const edge = fixed?.path.first,
       gate = fixed?.path.gate;
     const sectorMs = performance.now() - searchStart;
@@ -298,7 +311,8 @@ export async function openDirectedCourse(
     onPreparationPhase?.("menu");
     const motor = room.verticalRows
       ? null
-      : await menu(live, p, room, follow, true, seen, samples, false, true, predictMotion, {motionPolicy,groundSpeedPauses});
+      : await menu(live, p, room, follow, true, seen, samples, false, true, predictMotion,
+          {motionPolicy,groundSpeedPauses,swimEntry});
     const byId = motor ? new Map(motor.byId) : verticalChoices(p);
     for (const move of sandEscapes(ram)) byId.set(move.id,move);
     if (edge?.flight) {
@@ -375,7 +389,7 @@ export async function openDirectedCourse(
         skip_onward: true,
         rng_samples: riskSamples,
         ...((m.unseenDir || !m.p) && !m.kick && stage.category !== "bonus" &&
-          {check_next:true, scroll_window:true, prune_resting:true, immediate_evasion:true,
+          {check_next:true, scroll_window:true, prune_resting:true, immediate_evasion:true, swim_follow:swimEntry,
            known_landing_x:knownLandings && [knownLandings.minX,knownLandings.maxX]}),
       })),
     }) : { forecasts: [] };

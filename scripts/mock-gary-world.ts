@@ -41,6 +41,7 @@ function describe(view, menu, packet) {
   const r = Buffer.from(packet.ram, "base64"), c = Buffer.from(packet.cart, "base64");
   const lines = [`=== turn ${view.turn} life ${view.attempt} room ${view.roomKey}`,
     `from ${JSON.stringify(view.from)} tileset ${r[0x70a]} vertical ${r[0x3ef]} timer ${r[0x5ee]}${r[0x5ef]}${r[0x5f0]} suit ${r[0xed]}`,
+    `scroll: enable ${r[0x580]} mode ${c[0x1a01]} section ${c[0x1a04]} hvel ${c[0x1a05]} vvel ${c[0x1a08]} loop ${c[0x1a0e]} cameraX ${r[0xfd] + 256 * r[0x12]} cameraY ${r[0xfc]}`,
     `level goal: ${view.aim}`, `screen goal: ${view.screenGoal}`, `short goal: ${JSON.stringify(view.shortGoal)}`,
     `recommended: ${view.recommended} source: ${view.preparationSource} noSuggestion: ${!!view.noSuggestion}`];
   for (const [n, text] of Object.entries(menu.orders)) {
@@ -74,11 +75,14 @@ function describe(view, menu, packet) {
 }
 const policy = option("policy") ?? "first";
 if (!["first", "random"].includes(policy)) throw Error("Invalid --policy");
-const selected = stages
-  .filter((s) => s.world === world && (!option("stage") || s.id === option("stage")))
+const inWorld = stages
+  .filter((s) => s.world === world)
   .sort((a, b) =>
     Number(b.category === "course") - Number(a.category === "course") ||
     a.id.localeCompare(b.id, undefined, { numeric: true }));
+// A stage's random stream depends on its place in the whole world, so a
+// single-stage run repeats what the full-world run did.
+const selected = inWorld.filter((s) => !option("stage") || s.id === option("stage"));
 if (!selected.length) throw Error("No matching stage");
 
 // Number 1 with probability `first`; the rest split between 2 and 3. A menu
@@ -117,7 +121,7 @@ const entranceMs = performance.now() - entranceStarted;
 const records = [];
 try {
   for (const [index, stage] of selected.entries()) {
-    const random = mulberry32(seed * 1000 + index);
+    const random = mulberry32(seed * 1000 + inWorld.indexOf(stage));
     const started = performance.now();
     const record: Record<string, unknown> = { stage: stage.id, category: stage.category };
     const dir = join(work, stage.id);

@@ -272,7 +272,9 @@ function mapPhase(r, operation) {
 }
 
 export function movingCeiling(r: Buffer, cart: Buffer) {
-  return r[0x100] === 0xa0 && Boolean(r[0x70a]) && !r[0x3de] && cart[0x1a01] === 3;
+  // Mode 3 lowers a spiked ceiling and mode 4 raises a Boo room. Both draw the
+  // floor as a separate layer, offset from Mario's position by the scroll.
+  return r[0x100] === 0xa0 && Boolean(r[0x70a]) && !r[0x3de] && [3, 4].includes(cart[0x1a01]);
 }
 
 // PRG009 shares its enable flag between forced travel, moving ceilings and
@@ -284,7 +286,9 @@ export function forcedScroll(packet) {
   if (c[0x1974] & 128) return false;
   const mode = c[0x1a01];
   if (mode === 2) return c[0x1a04] < 5; // Up-right scroll completes its fifth section.
-  if (mode === 4) return r[0xfc] !== 0; // Boo room rises to its upper door.
+  // A Boo room rises to its upper door. The rise can stop a few pixels short
+  // of the top (World 6 fortress 3 stops at 13), so the last tile counts as arrived.
+  if (mode === 4) return r[0xfc] > 16;
   if (mode > 1) return false;
   // Horizontal programs zero HVel at the end. Ships can keep bobbing in
   // their idle loop afterwards. Zero velocity mid-program is ordinary.

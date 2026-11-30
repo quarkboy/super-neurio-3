@@ -1550,7 +1550,17 @@ pub struct LayoutEntrance {
 
 // Offline layout extraction. The retail loader consults the source screen's
 // junction table. Never write a coordinate or loader flag to the live deck.
-pub fn linked_layout(start: &ControlDeck, path: &[LayoutEntrance]) -> Result<Vec<Snapshot>, String> {
+// Development aid for studying a mechanism far from the entrance: place
+// Mario at a spot in the extracted layout, with the camera, and play a list
+// of (buttons, frames). One snapshot follows each entry.
+#[derive(Debug, Deserialize)]
+pub struct LayoutSpot {
+    x: u16,
+    feet: u16,
+    script: Vec<(u8, u16)>,
+}
+
+pub fn linked_layout(start: &ControlDeck, path: &[LayoutEntrance], spot: Option<&LayoutSpot>) -> Result<Vec<Snapshot>, String> {
     let mut deck = Fork::exact(start);
     for portal in path {
         if ![2, 3, 4].contains(&portal.junction) {
@@ -1568,7 +1578,27 @@ pub fn linked_layout(start: &ControlDeck, path: &[LayoutEntrance]) -> Result<Vec
         };
         deck = next;
     }
-    Ok(vec![snapshot(&deck)])
+    let mut rooms = vec![snapshot(&deck)];
+    if let Some(spot) = spot {
+        let x = spot.x.saturating_sub(8).to_le_bytes();
+        let y = spot.feet.saturating_sub(32).to_le_bytes();
+        let ram = deck.wram_mut();
+        let screens = u16::from(ram[0x22]) + 1;
+        let camera = spot.x.saturating_sub(128).min((screens * 256).saturating_sub(256)).to_le_bytes();
+        ram[0x90] = x[0];
+        ram[0x75] = x[1];
+        ram[0xa2] = y[0];
+        ram[0x87] = y[1];
+        ram[0xfd] = camera[0];
+        ram[0x12] = camera[1];
+        for &(mask, frames) in &spot.script {
+            for _ in 0..frames {
+                tick(&mut deck, mask)?;
+            }
+            rooms.push(snapshot(&deck));
+        }
+    }
+    Ok(rooms)
 }
 
 #[derive(Serialize)]

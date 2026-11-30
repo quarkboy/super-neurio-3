@@ -45,7 +45,12 @@ const BUTTONS: [JoypadBtn; 8] = [
 #[serde(tag = "op", rename_all = "snake_case")]
 enum Command {
     CourseAtlas,
-    LinkedLayout { path: Vec<course_probe::LayoutEntrance> },
+    LinkedLayout {
+        path: Vec<course_probe::LayoutEntrance>,
+        // Development aid: stand Mario somewhere in the layout and play inputs.
+        #[serde(default)]
+        spot: Option<course_probe::LayoutSpot>,
+    },
     MapRoutes,
     ScrollRoute { x: i32, y: i32, budget: usize, autoscroll: bool },
     ProbeCourse {
@@ -389,8 +394,8 @@ impl Host {
                     Command::CourseAtlas if batch => {
                         course_probe::atlas(&self.deck).map(|rooms| json!({"rooms":rooms}))
                     }
-                    Command::LinkedLayout { path } if batch => {
-                        course_probe::linked_layout(&self.deck,&path).map(|rooms| json!({"rooms":rooms}))
+                    Command::LinkedLayout { path, spot } if batch => {
+                        course_probe::linked_layout(&self.deck,&path,spot.as_ref()).map(|rooms| json!({"rooms":rooms}))
                     }
                     Command::MapRoutes if batch => {
                         course_probe::map_routes(&self.deck).map(|routes| json!({"routes":routes}))

@@ -621,7 +621,9 @@ export async function openDirectedCourse(
           !nextRam.subarray(0x661, 0x666).includes(4);
         const score =
           (f?.card ? 10000 : 0) +
-          (brokeGate ? 400 : pickup ? 340 : usefulShell ? 160 : 0) -
+          (brokeGate ? 400 : pickup ? 340 : usefulShell ? 160 : 0) +
+          // A power-up in reach is worth a detour of a few tiles.
+          (m.powerupGain ? 300 : 0) -
           (wastedShell ? 220 : 0) +
           progress +
           (shell && !ledge ? 1.2 : 0.45) * toward -

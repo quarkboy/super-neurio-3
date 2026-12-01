@@ -95,11 +95,12 @@ A full rerun of all eight worlds at X = 90% with every fix below, ten lives and 
 | 7-8 | Died out near x = 2750 | Same forecast error. | Clears (life 4) |
 | 7-5 | Shuttled between pipes near x = 800 | The map read hidden coin blocks as open air, allowed low hops and walk-offs to travel as far as a full jump, and the motor could not lift grab blocks. Both time-ups came from repeating the same dead ends. | Clears (life 1, 302 decisions, 19,198 of about 22,600 frames on the clock) |
 | 7-9 | Cleared once in 657 decisions, then not in 700 | The platform map was missing three links of the girder maze, so the explorer had to find them physically. | Clears (life 2, 573 decisions). Life 1 runs out its clock near the start. |
+| 8-fort-1 | Used one door about 330 times | The map had one layout and no door links, no goal, no P-switch doors, and nothing sent Mario for a power-up. Small Mario cannot pass the brick walls that split both layouts. | Clears (life 1, 310 decisions) |
 | 5-tower-up | Stuck in a pipe loop | Went back down the arrival pipe instead of searching for the unused exit, then had no way to use the vine in the sky room. | Clears (life 1) |
 
 ### Still open
 
-Nine courses do not clear. 7-2, 5-tower-up, 7-5 and 7-9 were fixed after the rerun above.
+Eight courses do not clear. 7-2, 5-tower-up, 7-5, 7-9 and 8-fort-1 were fixed after the rerun above.
 
 | Stage | What happens | What it appears to need |
 |---|---|---|
@@ -110,7 +111,6 @@ Nine courses do not clear. 7-2, 5-tower-up, 7-5 and 7-9 were fixed after the rer
 | 7-7 | Loops near x = 1850. | Not examined; this stage is known for needing a star run. |
 | 7-fort-1 | Wanders between x = 500 and x = 1250. | Not examined; this stage is known for needing flight. |
 | 8-bowser | Reaches Bowser’s room, then moves between safe spots until the cap. | A tactic for the fight. The director has none. |
-| 8-fort-1 | Used the door at x = 552 about 330 times; it opens into a sealed cell. | Power-up planning. Both layouts are walled off near x = 770–900 by bricks that small Mario cannot pass, and no shell carrier is nearby. The lower layout has ? blocks at (248, 304) and (584, 304) just before its wall: the course expects Mario to become big, then raccoon, and tail-swipe the bricks. The map already has tail-swipe connections for raccoon Mario; nothing yet sends him to hit ? blocks when a bigger form would open the way. |
 
 “Known for needing” is from general knowledge of the game, not from examining the run.
 
@@ -138,6 +138,9 @@ Nine courses do not clear. 7-2, 5-tower-up, 7-5 and 7-9 were fixed after the rer
 - **P-switch doors.** A door that exists only while a P-switch runs is an object (id 8), not a tile. The map lists these as dormant exits. When the way to the end exists only with one layout’s doors open, the route first bumps the brick holding that layout’s switch from below, then stands on the switch. Measured: the brick ($70) turns into a used block and the switch ($F2) appears above it; stepping on it starts a timer at $567 that lasts about 500 frames. A door reached in mid-air is treated as arriving on the first footing below it. [Sector routes](../scripts/course-sectors.ts) · [Room recognition](../service/course-motor.ts)
 - **Bricks and coins under a P-switch.** While a switch runs the game reads bricks as coins and coins as bricks without rewriting the map. The live map applies that swap while the timer at $567 is non-zero, and the “switch running” hypothesis uses it too.
 - **Shell-gated walls.** A wall that needs a shell is a way through only when Mario holds one or a carrier has been seen in the room. Before, the route walked up to such walls and stalled.
+- **Power-ups when a bigger form opens the way.** When there is no route as Mario is, but big or raccoon Mario would have one, or could reach a switch the route needs, the route sends him under the nearest unhit ? block he can reach. Every visible ? block is treated alike; what is inside is not used, and bricks with hidden items are not targets. A move that collects a visible power-up scores higher while following the map.
+- **Several switches.** The switch hypothesis asks whether the way to the end exists with every P-switch running, then goes for whichever switch can be reached. 8-fort-1 needs two.
+- **What a layout taught about shells is kept.** A layout visited with no shell carrier in sight stays shell-less in the plan after Mario leaves it. Before, the plan assumed a shell on the other side of every door and shuttled through it.
 - **Dying on a mapped connection** makes it expensive for the next 300 decisions, so the next life goes another way if the map has one.
 - **Giant Land exit pipe.** The sideways exit in World 4 uses its own tiles and is now recognized. [Portals](../service/course-motor.ts)
 - **Autoscroll.** Three changes: heading for a drop-off edge counts as lining up the takeoff while Mario stands directly above the lower deck; a “back up, then take a running jump” move exists for ledges higher than a standing jump; and when the quick menu’s best suggestion only holds position, the full planner is used if it can offer a rehearsed route through the scrolling room. [Scroll goals](../scripts/course-goals.ts) · [Quick menu](../scripts/course-decision-menu.ts) · [Verified planner](../scripts/verified-course.ts)

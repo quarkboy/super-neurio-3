@@ -109,6 +109,8 @@ type Layout = {
   boss?: Point;
   // The brick that holds a P-switch; the switch comes out on top of it.
   pswitch?: { x: number; y: number };
+  // Visible ? blocks. What is inside one is not recorded.
+  qblocks?: { x: number; y: number }[];
 };
 type Atlas = { version: number; rom: string; stage: string; layouts: Layout[] };
 const folder = () =>
@@ -159,6 +161,12 @@ export async function prepareSectors(
     for (let col = 0; col < cols && !pswitch; col++)
       for (let row = 1; row < rows; row++)
         if (stageTile(cart, col, row, vertical) === 0x70) { pswitch = { x: col * 16 + 8, y: row * 16 }; break; }
+    const qblocks = [];
+    for (let col = 0; col < cols; col++)
+      for (let row = 0; row < rows; row++) {
+        const t = stageTile(cart, col, row, vertical);
+        if (t !== undefined && t >= 0x60 && t <= 0x65) qblocks.push({ x: col * 16 + 8, y: row * 16 });
+      }
     const boss = room.landmarks.find((t) => ["Boom Boom", "Koopaling", "Bowser"].includes(t.name));
     const key = JSON.stringify([
       room.key,
@@ -207,6 +215,7 @@ export async function prepareSectors(
       ...(card ? { card: { x: card.x, feet: card.y } } : {}),
       ...(boss ? { boss: { x: boss.x, feet: boss.y + 8 } } : {}),
       ...(pswitch ? { pswitch } : {}),
+      ...(qblocks.length ? { qblocks } : {}),
     });
     pending.push({ id, path, doorLinks: r[0x375] !== 0 });
     return id;
@@ -329,6 +338,10 @@ export class CourseSectorRoutes {
       if (!best || changed.length < best.changed.length)
         best = { id, layout, graph, tiles, changed };
     }
+    for (const q of best.layout.qblocks ?? []) {
+      const t = stageTile(cart, q.x >> 4, q.y >> 4, best.layout.vertical);
+      if (t === undefined || t < 0x60 || t > 0x65) this.spentBlocks.add(best.id + "/" + q.x + "/" + q.y);
+    }
     // Where the P-switch stands now: still in its brick, out and waiting, or spent.
     const sw = best.layout.pswitch;
     if (sw) {
@@ -389,20 +402,38 @@ export class CourseSectorRoutes {
       // wall that needs one is no way through otherwise.
       shellKnown = true) {
     if (!state) return null;
-    this.shellKnown = shellKnown;
+    // What was learned in a layout holds after leaving it; one not yet
+    // visited gets the benefit of the doubt.
+    this.shellByLayout.set(state.id, shellKnown);
     const live = (id: number) => this.active.get(id) ?? this.atlas.layouts[id].graph;
     const search = (graphOf: (id: number) => SectorData, wanted?: Set<string>) =>
       this.search(state, pose, suit, held, memory, flightReady, avoid, entry, graphOf, wanted);
     const real = search(live);
     if (real.complete) return real.first;
     const hidden = this.atlas.layouts.map((_, id) => id).filter((id) => live(id).tiles.includes(HIDDEN));
-    // The same idea for doors behind a P-switch: if the way to the end exists
-    // only with them open, go and release the switch, then stand on it.
-    // Each layout's switch opens only that layout's doors.
-    for (const sw of this.switchTargets(state.id, live)) {
-      const running = (id: number) => (id === sw.id ? this.switched(id) : live(id));
-      if (!this.search(state, pose, suit, held, memory, flightReady, avoid, entry, running, undefined, sw.id).complete) continue;
-      const pick = this.search(state, pose, suit, held, memory, flightReady, avoid, entry, live, undefined, undefined, sw).extra;
+    // The same idea for doors and brick walls behind P-switches. A course can
+    // need more than one, so the question is whether the way to the end
+    // exists with every switch running; then go and release whichever switch
+    // can be reached, and stand on it.
+    const running = (id: number) => (this.atlas.layouts[id].pswitch ? this.switched(id) : live(id));
+    const withSwitches = (as: number, targets?) =>
+      this.search(state, pose, as, held, memory, flightReady, avoid, entry, running, undefined, true, targets);
+    const switches = this.switchTargets(state.id, live);
+    if (switches.length && withSwitches(suit).complete) {
+      const pick = this.search(state, pose, suit, held, memory, flightReady, avoid, entry, live, undefined, false, switches).extra;
+      if (pick) return pick.first;
+    }
+    // And for a bigger form: if big or raccoon Mario would have a way, with
+    // or without the switches, go and bump the nearest ? block not yet hit.
+    // A bigger form can also be what it takes just to reach a switch, on a
+    // course whose last stretch only small Mario fits through.
+    const better = suit === 0 ? [1, 3] : suit === 3 || suit === 5 ? [] : [3];
+    const reachesSwitch = (form: number) => switches.length && withSwitches(suit).complete &&
+      this.search(state, pose, form, held, memory, flightReady, avoid, entry, live, undefined, false, switches).extra;
+    if (better.some((form) => this.search(state, pose, form, held, memory, flightReady, avoid, entry, live).complete ||
+        withSwitches(form).complete || reachesSwitch(form))) {
+      const pick = this.search(state, pose, suit, held, memory, flightReady, avoid, entry, live, undefined, false,
+        this.powerTargets(live)).extra;
       if (pick) return pick.first;
     }
     if (!hidden.length || !search((id) => this.bumped(id)).complete) return real.first;
@@ -421,7 +452,23 @@ export class CourseSectorRoutes {
     }
     return search(live, this.needed).bump?.first ?? real.first;
   }
-  private shellKnown = true;
+  private spentBlocks = new Set<string>();
+  // Unhit ? blocks with the floor to bump each from.
+  private powerTargets(live: (id: number) => SectorData) {
+    const targets = [];
+    for (const [id, layout] of this.atlas.layouts.entries())
+      for (const q of layout.qblocks ?? []) {
+        if (this.spentBlocks.has(id + "/" + q.x + "/" + q.y)) continue;
+        const graph = live(id), col = q.x >> 4;
+        for (let row = (q.y >> 4) + 2; row <= (q.y >> 4) + 5; row++)
+          if (graph.tiles[row * graph.cols + col] > 0) {
+            targets.push({ id, name: "? block", x: q.x, feet: row * 16, block: q });
+            break;
+          }
+      }
+    return targets;
+  }
+  private shellByLayout = new Map<number, boolean>();
   private switches = new Map<number, "brick" | "out" | "spent">();
   // The next thing to do about a P-switch in any layout, nearest state first:
   // bump its brick from below, or stand on the switch once it is out.
@@ -462,10 +509,10 @@ export class CourseSectorRoutes {
     graphOf: (id: number) => SectorData,
     // Hidden blocks worth bumping, as layout/cell.
     wanted?: Set<string>,
-    // Count this layout's P-switch doors as open.
-    switchRunning?: number,
-    // One more place to price a way to, in one layout.
-    extraTarget?: { id: number; name: string; x: number; feet: number; block?: { x: number; y: number } },
+    // Count P-switch doors as open.
+    switchRunning = false,
+    // More places to price a way to; the cheapest is reported.
+    extraTargets: { id: number; name: string; x: number; feet: number; block?: { x: number; y: number } }[] = [],
   ) {
     const queue = [{ id: state.id, point: pose, cost: 0, first: null }],
       seen = new Map(),
@@ -501,7 +548,7 @@ export class CourseSectorRoutes {
           held,
           n.first === null && flightReady,
           {
-            allowShellAcquisition: n.id !== state.id || this.shellKnown,
+            allowShellAcquisition: this.shellByLayout.get(n.id) ?? true,
             ...(stalled.length && { avoid: (e) => stalled.some((a) => Math.abs(a.x - e.x) <= 40 && Math.abs(a.y - e.y) <= 48) }),
           },
         );
@@ -518,10 +565,11 @@ export class CourseSectorRoutes {
         const r = test(layout.card ? "goal card" : "boss", end.x, end.feet);
         if (r && (!complete || r.cost < complete.cost)) complete = r;
       }
-      if (extraTarget?.id === n.id) {
-        const r = test(extraTarget.name, extraTarget.x, extraTarget.feet);
+      for (const target of extraTargets) {
+        if (target.id !== n.id) continue;
+        const r = test(target.name, target.x, target.feet);
         if (r && (!extra || r.cost < extra.cost))
-          extra = n.first || !extraTarget.block ? r : { cost: r.cost, first: { ...r.first, block: extraTarget.block } };
+          extra = n.first || !target.block ? r : { cost: r.cost, first: { ...r.first, block: target.block } };
       }
       for (const block of wanted ? hiddenBlocks(graph) : []) {
         if (!wanted.has(n.id + "/" + (Math.floor(block.y / 16) * graph.cols + Math.floor(block.x / 16)))) continue;
@@ -530,7 +578,7 @@ export class CourseSectorRoutes {
           bump = n.first ? r : { cost: r.cost, first: { ...r.first, block: { x: block.x, y: block.y } } };
       }
       for (const t of this.portals.get(n.id) ?? layout.portals) {
-        if (!t.usable && !(switchRunning === n.id && t.hidden)) continue;
+        if (!t.usable && !(switchRunning && t.hidden)) continue;
         const r = test(t.name, t.x, t.y);
         if (!r) {
           if (n.id === state.id && !n.first && !memory.visits(layout.key,t) && !memory.isArrivalReturn(layout.key,t))

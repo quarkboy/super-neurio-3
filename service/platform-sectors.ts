@@ -2,7 +2,7 @@ import { stageTile } from "./stage-routes.ts";
 
 // Immutable cache format. Each edge is tagged for every form that can use it.
 // Suits with the same body size share the flood fill and motion samples.
-export const sectorVersion = 18;
+export const sectorVersion = 19;
 const AIR = 0,
   LEDGE = 1,
   SOLID = 2,

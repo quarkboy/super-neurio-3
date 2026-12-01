@@ -2,7 +2,7 @@ import { stageTile } from "./stage-routes.ts";
 
 // Immutable cache format. Each edge is tagged for every form that can use it.
 // Suits with the same body size share the flood fill and motion samples.
-export const sectorVersion = 42;
+export const sectorVersion = 52;
 const AIR = 0,
   LEDGE = 1,
   SOLID = 2,
@@ -23,6 +23,13 @@ const hiddenTiles = [0x44, 0x45, 0x46];
 export const SPRING = 8;
 // A coin is air until a P-switch runs; then coins are bricks and bricks are coins.
 export const COIN = -2;
+// Where a directional lift can carry Mario: a foothold that exists only for
+// someone who boarded that lift. The value carries the lift's index in the
+// room's list; it is below SOLID, so jumps pass through it.
+export type Lift = { col: number; row: number; kind: "up" | "left" | "right" | "any" };
+const ride = (lift: number) => 0.5 + lift / 1024;
+export const isRide = (tile: number) => tile >= 0.5 && tile < 1;
+const rideLift = (tile: number) => Math.round((tile - 0.5) * 1024);
 const passable = (tile: number) => tile < SOLID || tile === HAZARD;
 const empty = (tile: number) => tile === AIR || tile === HIDDEN || tile === COIN;
 const ALL = 127,
@@ -47,6 +54,9 @@ type Edge = {
   flight: boolean;
   // Floor needed behind the takeoff for a jump taller than a standing one.
   runUp?: number;
+  // A ride: which lift carries Mario, and whether this is where he boards it.
+  lift?: number;
+  board?: boolean;
   barriers?: number[];
 };
 type Layer = {
@@ -59,6 +69,10 @@ export type SectorData = {
   cols: number;
   rows: number;
   tiles: number[];
+  lifts?: Lift[];
+  // Cells of a fixed lift's ride that a steerable lift can also reach,
+  // with that lift's index.
+  also?: Record<number, number>;
   layers: Layer[];
   // A vertical room has no side walls of its own: walking off one side
   // comes back on at the other.
@@ -92,6 +106,9 @@ export function tileMaterials(
             ? FALL
             : hiddenTiles.includes(t)
               ? HIDDEN
+            // Spikes in the pipe-room tileset: never footing, never a way through.
+            : tileset === 8 && (t === 0x0c || t === 0x0d)
+              ? HAZARD
             : t === 0x40
               ? COIN
             : t === 0x67
@@ -145,6 +162,9 @@ function standingRow(d: SectorData, row: number, height: number): Platform[] {
     for (let i = 0; i < queue.length; i++)
       for (const next of [queue[i] - 1, queue[i] + 1]) {
         if (!open(next) || seen[next]) continue;
+        // A lift's ride is its own foothold, apart from the ground beside it.
+        const here = at(d, queue[i], row), there = at(d, next, row);
+        if (isRide(here) !== isRide(there) || (isRide(here) && here !== there)) continue;
         seen[next] = 1;
         queue.push(next);
         left = Math.min(left, next);
@@ -168,8 +188,64 @@ function connections(
 ): Edge[] {
   const dy = b.top - a.top,
     gap = Math.max(0, a.left - b.right, b.left - a.right);
-  if (a.id === b.id || gap > MAX_X || dy < -MAX_UP || dy > MAX_DROP) return [];
+  if (a.id === b.id) return [];
   const forms = layer.height === 16 ? SMALL : TALL;
+  // A ride foothold is reached only from its own lift, and only onward in
+  // the direction the lift travels.
+  const cell = (p: Platform) => at(d, (((p.left >> 4) % d.cols) + d.cols) % d.cols, p.top >> 4);
+  if (isRide(cell(b))) {
+    const lifts = d.lifts ?? [];
+    const basis = (lift: Lift) => ({ id: "", left: lift.col * 16, right: lift.col * 16 + 32, top: lift.row * 16 });
+    // Whether `lift` carries Mario from `from` to b without his being pushed
+    // off on the way: every position between is somewhere a lift can be
+    // ridden. Rides of different lifts can cross.
+    const carried = (lift: Lift, from: Platform) => {
+      const own = (c: number, r: number) => r === lift.row && [0, 1].includes((((c - lift.col) % d.cols) + d.cols) % d.cols);
+      const open = (c: number, r: number) => isRide(at(d, ((c % d.cols) + d.cols) % d.cols, r)) || own(c, r);
+      // The steerable lift is followed one row at a time, so the route bends
+      // round whatever is overhead instead of heading straight into it.
+      if (lift.kind === "any") return b.top === from.top - 16 && Math.min(b.right, from.right) > Math.max(b.left, from.left);
+      if (lift.kind === "up") {
+        if (!(b.top < from.top) || b.right <= lift.col * 16 || b.left >= lift.col * 16 + 32) return false;
+        for (let r = (from.top >> 4) - 1; r > b.top >> 4; r--) if (!open(lift.col, r) && !open(lift.col + 1, r)) return false;
+        return true;
+      }
+      if (b.top !== from.top || (lift.kind === "left") !== (b.left < from.left)) return false;
+      const step = lift.kind === "left" ? -1 : 1;
+      for (let c = step < 0 ? (from.left >> 4) - 1 : from.right >> 4, n = 0; n < 28; c += step, n++) {
+        if (c * 16 >= b.left && c * 16 < b.right) return true;
+        if (!open(c, b.top >> 4)) return false;
+      }
+      return false;
+    };
+    const rideEdge = (from: Platform, lift: Lift, board = false): Edge => {
+      const fromX = clamp((b.left + b.right) / 2, Math.max(a.left, from.left) + 8, Math.min(a.right, from.right) - 8),
+        x = clamp(fromX, b.left + 8, b.right - 8);
+      return { to: b.id, fromX, x, y: b.top, cost: 8 + Math.abs(dy) + Math.abs(x - fromX), forms, action: "ride", shell: false, flight: false,
+        lift: lifts.indexOf(lift), ...(board && { board }) };
+    };
+    const owner = lifts[rideLift(cell(b))];
+    if (!owner) return [];
+    // The lifts that can be at a foothold: the one whose stretch it is, and
+    // a steerable one whose area crosses it.
+    const there = (p: Platform) => {
+      const c = (((p.left >> 4) % d.cols) + d.cols) % d.cols, i = (p.top >> 4) * d.cols + c;
+      return [lifts[rideLift(cell(p))], ...(d.also?.[i] !== undefined ? [lifts[d.also[i]]] : [])];
+    };
+    if (isRide(cell(a))) {
+      // Already riding: onward with each lift that serves both footholds.
+      // The route search keeps to the lift Mario is actually on.
+      return there(a).filter((lift) => lift && there(b).includes(lift) && carried(lift, a)).map((lift) => rideEdge(a, lift));
+    }
+    // Boarding: from a lift's own tiles, wherever that lift goes.
+    const boarded = lifts.find((lift) => a.top === lift.row * 16 && a.left <= lift.col * 16 && a.right >= lift.col * 16 + 32);
+    if (boarded) return carried(boarded, basis(boarded)) ? [rideEdge(basis(boarded), boarded, true)] : [];
+    // From other ground, only a stretch a sideways lift reaches on its own
+    // after an obstacle has pushed Mario off it: he gets round the obstacle
+    // and boards again as it comes by. The lift keeps running without him.
+    if (owner.kind === "any" || owner.kind === "up" || carried(owner, basis(owner))) return [];
+  }
+  if (gap > MAX_X || dy < -MAX_UP || dy > MAX_DROP) return [];
   const best = new Map<string, Edge>();
   // A lower shelf can extend underneath this one. A jump aimed at the
   // nearest point on it would pass through our own floor. Walk past the lip
@@ -455,13 +531,70 @@ function links(d: SectorData, layer: Layer, a: Platform, b: Platform): Edge[] {
   return direct;
 }
 
+// Mark where each lift can carry Mario. Measured in 7-6: a lift moves half a
+// pixel a frame until Mario's head meets something, then vanishes and resets
+// to its tile. The steerable kind starts upward and turns up, left, up, right
+// at each hop; it never goes down.
+function withRides(cols: number, rows: number, tiles: number[], wrap: boolean, lifts: Lift[]) {
+  const also: Record<number, number> = {};
+  if (!lifts.length) return { tiles, also };
+  const out = [...tiles];
+  const col = (c: number) => (wrap ? ((c % cols) + cols) % cols : c);
+  const get = (c: number, r: number) => (r < 0 || r >= rows || col(c) < 0 || col(c) >= cols ? SOLID : tiles[r * cols + col(c)]);
+  // A cell holds one lift's mark. Fixed lifts go first and keep their own
+  // stretches; where a steerable lift's area crosses one, that is noted beside it.
+  const order = [...lifts.entries()].sort(([, a], [, b]) => Number(a.kind === "any") - Number(b.kind === "any"));
+  for (const [id, lift] of order) {
+    const own = (c: number, r: number) => r === lift.row && (col(c) === lift.col || col(c) === col(lift.col + 1));
+    // The lift itself passes through tiles; what matters is that Mario,
+    // standing over one of its two columns, has room.
+    const room = (k: number, r: number) =>
+      r >= 2 && (own(k, r) || empty(get(k, r))) && get(k, r - 1) < SOLID && !own(k, r - 1);
+    const fits = (c: number, r: number) => room(c, r) || room(c + 1, r);
+    const mark = (c: number, r: number) => {
+      for (const k of [c, c + 1]) {
+        if (!room(k, r) || own(k, r)) continue;
+        const i = r * cols + col(k);
+        if (out[i] === AIR) out[i] = ride(id);
+        else if (lift.kind === "any" && isRide(out[i]) && out[i] !== ride(id)) also[i] ??= id;
+      }
+    };
+    if (lift.kind === "any") {
+      // It ran for somewhat over 850 frames when measured: about 28 tiles.
+      const seen = new Set<number>([lift.row * cols + lift.col]), queue = [[lift.col, lift.row, 0]];
+      for (let i = 0; i < queue.length; i++) {
+        const [c, r, far] = queue[i];
+        mark(c, r);
+        if (far >= 28) continue;
+        for (const [nc, nr] of [[c, r - 1], [c - 1, r], [c + 1, r]])
+          if (fits(nc, nr) && !seen.has(nr * cols + col(nc))) {
+            seen.add(nr * cols + col(nc));
+            queue.push([nc, nr, far + 1]);
+          }
+      }
+      continue;
+    }
+    const [dc, dr] = lift.kind === "up" ? [0, -1] : lift.kind === "left" ? [-1, 0] : [1, 0];
+    // A sideways lift runs on past anything that pushes Mario off it. A
+    // rising one is gone once his head meets something.
+    for (let k = 1; k <= 28; k++) {
+      const c = lift.col + dc * k, r = lift.row + dr * k;
+      if (fits(c, r)) mark(c, r);
+      else if (lift.kind === "up") break;
+    }
+  }
+  return { tiles: out, also };
+}
+
 export function buildSectors(
   cols: number,
   rows: number,
-  tiles: number[],
+  plain: number[],
   wrap = false,
+  lifts: Lift[] = [],
 ): SectorData {
-  const d: SectorData = { cols, rows, tiles, layers: [], ...(wrap && { wrap }) };
+  const { tiles, also } = withRides(cols, rows, plain, wrap, lifts);
+  const d: SectorData = { cols, rows, tiles, layers: [], ...(wrap && { wrap }), ...(lifts.length && { lifts, also }) };
   for (const height of [16, 28]) {
     const layer: Layer = { height, platforms: [], edges: {}, views: {} };
     for (let r = 0; r < rows; r++)
@@ -583,6 +716,22 @@ export function footingPlatform(graph: SectorData, layer: Layer, p: Point, maxDi
     const span = layer.platforms.find(s => s.top === row*16 && p.x >= s.left && p.x < s.right);
     if (span) return span;
   }
+  // Standing on the lip of real ground with a lift's ride beside it, Mario
+  // is on the ground, not on the lift.
+  const row = Math.floor(p.feet / 16);
+  if (p.feet % 16 === 0)
+    for (const dx of isRide(at(graph, col, row)) ? [-8, 8] : [0]) {
+      const beside = at(graph, Math.floor((p.x + dx) / 16), row);
+      if (empty(beside) || isRide(beside) || beside === HAZARD) continue;
+      const span = layer.platforms.find(s => s.top === row*16 && p.x + dx >= s.left && p.x + dx < s.right);
+      if (span) return span;
+    }
+  // Part-way between two rows of a ride, Mario is on his way to the upper
+  // one: a lift never comes back down, so the lower row is behind him.
+  if (p.feet % 16 !== 0 && isRide(at(graph, col, row))) {
+    const span = layer.platforms.find(s => s.top === row*16 && p.x >= s.left && p.x < s.right);
+    if (span) return span;
+  }
   return nearestPlatform(layer,p,maxDistance);
 }
 
@@ -663,9 +812,25 @@ export function hiddenRuns(d: SectorData) {
 export function exitFooting(d: SectorData, exit: { name: string; x: number; y: number }): Point {
   const col = Math.floor(exit.x / 16), row = Math.floor(exit.y / 16);
   if (exit.name.endsWith("pipe") && exit.name !== "side pipe" &&
-      empty(at(d, col, row + 1)) && empty(at(d, col - 1, row + 1)))
-    for (let r = row + 2; r <= row + 5; r++)
-      if (!empty(at(d, col, r))) return { x: exit.x, feet: r * 16 };
+      [col, col - 1].every((c) => empty(at(d, c, row + 1)) || isRide(at(d, c, row + 1))))
+  {
+    const under = (real: boolean) => {
+      for (let r = row + 2; r <= row + 5; r++)
+        if (!empty(at(d, col, r)) && (!real || !isRide(at(d, col, r)))) return { x: exit.x, feet: r * 16 };
+      return null;
+    };
+    const floor = under(true);
+    if (floor) return floor;
+    // No floor beneath: a block just beside the mouth, a little below it, is
+    // where Mario jumps in from, moving across as he rises.
+    for (let r = row + 2; r <= row + 4; r++)
+      for (const [beside, x] of [[col - 2, (col - 1) * 16 - 4], [col + 1, (col + 1) * 16 + 4]])
+        if (at(d, beside, r) >= SOLID && at(d, beside, r) !== HAZARD && passable(at(d, beside, r - 1)))
+          return { x, feet: r * 16 };
+    // Otherwise from a lift passing underneath.
+    const ridden = under(false);
+    if (ridden) return ridden;
+  }
   return { x: exit.x, feet: exit.y };
 }
 
@@ -708,7 +873,10 @@ export function sectorRoute(
   suit: number,
   held: boolean,
   flightReady = false,
-  {allowShellAcquisition = true, avoid}: {allowShellAcquisition?: boolean; avoid?: (e: Edge) => boolean} = {},
+  {allowShellAcquisition = true, avoid, riding}: {allowShellAcquisition?: boolean; avoid?: (e: Edge) => boolean;
+    // What Mario is standing on at the start: a steerable lift, a fixed one,
+    // or no lift (null). Left out when not known.
+    riding?: "any" | "fixed" | null} = {},
 ) {
   const layer = d.layers[suit === 0 ? 0 : 1],
     start = footingPlatform(d, layer, from),
@@ -721,6 +889,13 @@ export function sectorRoute(
     g: 0,
     first: null as Edge | null,
     gate: null as Edge | null,
+    // The lift being ridden on arrival here, if any.
+    lift: undefined as number | undefined,
+  };
+  // The lift whose stretch a foothold is, for arriving on it other than by riding.
+  const stretch = (id: string) => {
+    const [row, left] = id.split("/").map(Number), tile = d.tiles[row * d.cols + left];
+    return isRide(tile) ? rideLift(tile) : undefined;
   };
   const queue = [{ ...initial, f: 0 }],
     costs = new Map<string, number>();
@@ -730,7 +905,7 @@ export function sectorRoute(
     queue.sort((a, b) => b.f - a.f);
     const n = queue.pop()!;
     if (n.f >= best) break;
-    if (n.g > (costs.get(n.id + "@" + n.x) ?? Infinity)) continue;
+    if (n.g > (costs.get(n.id + "@" + n.x + "/" + (n.lift ?? "")) ?? Infinity)) continue;
     if (n.id === goal.id) {
       const total =
         n.g + Math.abs(n.x - target.x) + Math.abs(n.y - target.feet);
@@ -748,6 +923,13 @@ export function sectorRoute(
     for (const index of layer.views[n.id][suit === 3 || suit === 5 ? 1 : 0]) {
       const e = layer.edges[n.id][index];
       if (e.shell && !held && !allowShellAcquisition) continue;
+      // A ride continues only with the lift Mario is on. Where two lifts'
+      // stretches cross, a sideways lift does not start going up.
+      if (e.action === "ride" && !e.board) {
+        const kind = d.lifts?.[e.lift!]?.kind === "any" ? "any" : "fixed";
+        if (n.first ? n.lift !== e.lift : riding === null || (riding !== undefined && riding !== kind)) continue;
+      }
+      const lift = e.action === "ride" ? e.lift : stretch(e.to);
       if (e.flight && !(n.id === start.id && flightReady) || e.runUp) {
         const runway = layer.platforms.find((p) => p.id === n.id)!;
         const length =
@@ -760,7 +942,7 @@ export function sectorRoute(
         // 192 px of running from a standstill.
         if (length < (e.flight ? 192 : e.runUp!)) continue;
       }
-      const key = e.to + "@" + e.x;
+      const key = e.to + "@" + e.x + "/" + (lift ?? "");
       const g =
         n.g + Math.abs(n.x - e.fromX) + e.cost + (e.shell && !held ? 180 : 0) +
         // A connection the motor has failed to make stays usable, but any
@@ -775,6 +957,7 @@ export function sectorRoute(
         g,
         first: n.first ?? e,
         gate: n.gate ?? (e.shell ? e : null),
+        lift,
         f: g + Math.hypot(across(d, target.x - e.x), target.feet - e.y),
       });
     }

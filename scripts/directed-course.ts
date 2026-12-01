@@ -19,8 +19,8 @@ import {
 } from "../service/course-motor.ts";
 import { stageCombat } from "../service/stage-combat.ts";
 import { CLIMBING, stageDistances, stageTile } from "../service/stage-routes.ts";
-import { CourseSectorRoutes, gatePickupCheck, readSectors, reachableShell, shellGateKey } from "./course-sectors.ts";
-import { footingPlatform, runwayEnd, sectorRoute } from "../service/platform-sectors.ts";
+import { CourseSectorRoutes, liftUnder, gatePickupCheck, readSectors, reachableShell, shellGateKey } from "./course-sectors.ts";
+import { exitFooting, footingPlatform, runwayEnd, sectorRoute } from "../service/platform-sectors.ts";
 import { StageRouteAdvisor, applyMasks, searchRoom } from "./search-stage.ts";
 import { CampaignWitness } from "./campaign-trial.ts";
 import { saveFork } from "./encounter-host.ts";
@@ -125,6 +125,28 @@ function verticalChoices(p, aim?: { x: number; y: number } | null) {
     if (pipe.y + 20 < at.feet) moves.push({ kind: "enter overhead pipe", mouth, masks: [0, ...hold(17, 90)] });
   }
   const r = Buffer.from(p.ram, "base64");
+  // On a directional lift: stay aboard while it carries Mario, or hop to
+  // turn the steerable kind, steering to come down on it again (it moves
+  // about 20 px during a hop).
+  const lifted = [0, 1, 2, 3, 4].some((i) => r[0x661 + i] && (r[0x671 + i] === 0xa8 || r[0x671 + i] === 0xa9) &&
+    Math.abs(r[0x91 + i] + 16 - (here.x & 255)) <= 26 && Math.abs(r[0xa3 + i] + 256 * r.readInt8(0x88 + i) + 1 - here.feet) <= 6);
+  const liftTile = [-1, 0].some((dc) => [0x54, 0x56, 0x58, 0x5a].includes(stageTile(cart, col + dc, Math.floor(here.feet / 16), true)));
+  if (lifted || liftTile) {
+    for (const n of [40, 100, 170]) moves.push({ kind: "ride the lift", masks: hold(0, n) });
+    // Shift across the lift to pass a block over one of its two columns.
+    for (const [dir, side] of [[128, "right"], [64, "left"]] as const)
+      for (const step of [5, 10])
+        for (const n of [40, 100, 160])
+          moves.push({ kind: "step " + side + " on the lift and ride", masks: [...hold(dir, step), ...hold(0, n)] });
+    // A block over one column further along: ride up to it first, then shift.
+    for (const [dir, side] of [[128, "right"], [64, "left"]] as const)
+      for (const before of [20, 40, 60])
+        for (const n of [50, 110])
+          moves.push({ kind: "ride, then step " + side + " and ride on", masks: [...hold(0, before), ...hold(dir, 8), ...hold(0, n)] });
+    for (const [steer, side] of [[0, ""], [64, ", steering left"], [128, ", steering right"]] as const)
+      for (const n of [30, 80, 130])
+        moves.push({ kind: "hop to turn the lift" + side, masks: [...hold(steer | 1, 4), ...hold(steer, 10), ...hold(0, 26 + n)] });
+  }
   moves.push(...evasiveJumps(r));
   if (r[0x575])
     moves.push(...swimManeuvers().filter((m) => m.masks.length === 40));
@@ -280,9 +302,9 @@ export async function openDirectedCourse(
       // The platform map has no footing for a vine. The explorer plans from one.
       !ram[CLIMBING] &&
       !inCourseAnimation(p)
-        ? sectors.route(state, pose, suit, held, seen.entrances, flightReady, avoiding,
+        ? (sectors.riding = liftUnder(ram, pose), sectors.route(state, pose, suit, held, seen.entrances, flightReady, avoiding,
             stage.category === "transit" && key === entryRoom ? entryPoint : undefined,
-            held || seen.shellSources(key, pose).length > 0)
+            held || seen.shellSources(key, pose).length > 0))
         : null;
     // With no connection left to cross, the map says the exit itself is in
     // reach from here. That can be just as wrong, so it is watched the same way.
@@ -720,11 +742,13 @@ export async function openDirectedCourse(
           ? sectorRoute(
               state.graph,
               end,
-              shell ?? { x: fixed.x, feet: fixed.y },
+              // Measured to where Mario stands to use the exit, as the route does.
+              shell ?? exitFooting(state.graph, fixed),
               suit,
               held,
               flightReady,
-              { allowShellAcquisition: !shell },
+              { allowShellAcquisition: !shell,
+                ...(state.graph.lifts && f && { riding: liftUnder(Buffer.from(f.ram, "base64"), end) }) },
             )
           : null;
         const progress = path ? (shell?.path ?? fixed.path).cost - path.cost : -60;

@@ -29,6 +29,8 @@ import {
   avoidCost,
   HIDDEN,
   SPRING,
+  isRide,
+  type Lift,
   sectorVersion,
   tileMaterials,
   type SectorData,
@@ -219,7 +221,7 @@ export async function prepareSectors(
       key: room.key,
       selector: selector(cart),
       vertical,
-      graph: buildSectors(cols, rows, tiles, vertical),
+      graph: buildSectors(cols, rows, tiles, vertical, directionalLifts(cart, cols, rows, vertical)),
       portals,
       ...(card ? { card: { x: card.x, feet: card.y } } : {}),
       ...(boss ? { boss: { x: boss.x, feet: boss.y + 8 } } : {}),
@@ -272,6 +274,32 @@ export async function prepareSectors(
     rmSync(temp, { force: true });
   }
   return data;
+}
+
+// The directional lift Mario is standing on, from the live object list.
+export function liftUnder(ram: Buffer, pose: { x: number; feet: number }): "any" | "fixed" | null {
+  for (let i = 0; i < 5; i++) {
+    if (!ram[0x661 + i] || (ram[0x671 + i] !== 0xa8 && ram[0x671 + i] !== 0xa9)) continue;
+    if (Math.abs(ram[0x91 + i] + 16 - (pose.x & 255)) <= 26 && Math.abs(ram[0xa3 + i] + 256 * ram.readInt8(0x88 + i) + 1 - pose.feet) <= 6)
+      return ram[0x671 + i] === 0xa9 ? "any" : "fixed";
+  }
+  return null;
+}
+
+// The directional lifts of a vertical room, from its tiles: a pair of arrow
+// tiles each. Which way each kind goes was measured in 7-6 (the right-moving
+// kind is taken as the mirror of the left-moving one).
+function directionalLifts(cart: Buffer, cols: number, rows: number, vertical: boolean): Lift[] {
+  if (!vertical) return [];
+  const kinds = new Map<number, Lift["kind"]>([[0x54, "up"], [0x56, "right"], [0x58, "left"], [0x5a, "any"]]);
+  const lifts: Lift[] = [];
+  for (let row = 0; row < rows; row++)
+    for (let col = 0; col + 1 < cols; col++) {
+      const kind = kinds.get(stageTile(cart, col, row, true));
+      if (kind && stageTile(cart, col + 1, row, true) === stageTile(cart, col, row, true) + (kind === "any" ? 2 : 1))
+        lifts.push({ col, row, kind });
+    }
+  return lifts;
 }
 
 // Cells of the level's stationary enemies (the Nipper that stays in place), from its object list.
@@ -378,12 +406,15 @@ function pairVerticalPipes(cart: Buffer, cols: number, rows: number, portals: Po
 function settle(graph: SectorData, point: Point): Point {
   const col = Math.floor(point.x / 16);
   for (let row = Math.floor(point.feet / 16); row < graph.rows; row++)
-    if (graph.tiles[row * graph.cols + col] > 0) return { x: point.x, feet: row * 16 };
+    if (graph.tiles[row * graph.cols + col] > 0 && !isRide(graph.tiles[row * graph.cols + col])) return { x: point.x, feet: row * 16 };
   return point;
 }
 
 export class CourseSectorRoutes {
   atlas: Atlas;
+  // Which kind of directional lift Mario is standing on right now, set by
+  // the director before it asks for a route: a steerable one, a fixed one or none.
+  riding: "any" | "fixed" | null = null;
   private active = new Map<number, SectorData>();
   private portals = new Map<number, Portal[]>();
   constructor(atlas: Atlas) {
@@ -456,7 +487,7 @@ export class CourseSectorRoutes {
       if (vertical) pairVerticalPipes(cart, cols, rows, mapped, this.atlas.layouts.length, tiles);
       this.atlas.layouts.push({
         key, selector: selector(cart), vertical,
-        graph: buildSectors(cols, rows, tiles, vertical),
+        graph: buildSectors(cols, rows, tiles, vertical, directionalLifts(cart, cols, rows, vertical)),
         portals: mapped,
         ...(card ? { card: { x: card.x, feet: card.y } } : {}),
         ...(boss ? { boss: { x: boss.x, feet: boss.y + 8 } } : {}),
@@ -498,7 +529,8 @@ export class CourseSectorRoutes {
       // bricks as coins and coins as bricks until the timer ends.
       if (Buffer.from(p.ram, "base64")[0x567]) tiles = switchSwap(tiles);
       // A note block is drawn as a sprite while it dips under Mario; it is still there.
-      for (let i = 0; i < tiles.length; i++) if (graph.tiles[i] === SPRING) tiles[i] = SPRING;
+      for (let i = 0; i < tiles.length; i++)
+        if (graph.tiles[i] === SPRING || (isRide(graph.tiles[i]) && tiles[i] === 0)) tiles[i] = graph.tiles[i];
       const changed = [];
       for (let i = 0; i < tiles.length; i++)
         if (graph.tiles[i] !== tiles[i]) changed.push(i);
@@ -803,6 +835,7 @@ export class CourseSectorRoutes {
             // A shell is to be had where one has been seen, or where the
             // level is known to place an enemy that leaves one.
             allowShellAcquisition: Boolean(this.shellByLayout.get(n.id) || layout.carriers?.length),
+            ...(n.first === null && graph.lifts && { riding: this.riding }),
             ...(stalled.length && { avoid: (e) => stalled.some((a) => Math.abs(a.x - e.x) <= 40 && Math.abs(a.y - e.y) <= 48) }),
           },
         );

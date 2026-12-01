@@ -123,7 +123,8 @@ Six courses do not clear. 7-2, 5-tower-up, 7-5, 7-9, 8-fort-1, 6-2 and 6-5 were 
 
 | Stage | What happens | What it appears to need |
 |---|---|---|
-| 7-1, 7-6 | Vertical rooms; 7-6 has screen wrap. | Not examined. |
+| 7-1 | A tall pipe room that wraps left to right. Mario now climbs to about a third of the way up and loops there: one pipe he keeps taking leads back down, and the next mouth up has a sideways Piranha Plant under it. | The map does not know where a vertical room’s transit pipes lead (straight pairs are only matched in horizontal rooms, and this room also has elbow pipes), so it cannot tell a pipe that goes up from one that goes back down. The vertical menu is a short list of fixed moves; the full move generator only works in horizontal rooms. |
+| 7-6 | Vertical with wrap; each life ends near the bottom of the shaft. | Not re-examined since the wrap and live-mapping changes. Expected to need the same as 7-1. |
 | 7-4 | Dies out in its second, underwater room. | Not examined. |
 | 7-7 | Loops near x = 1850. | Not examined; this stage is known for needing a star run. |
 | 7-fort-1 | Wanders between x = 500 and x = 1250. | Not examined; this stage is known for needing flight. |
@@ -166,6 +167,7 @@ Six courses do not clear. 7-2, 5-tower-up, 7-5, 7-9, 8-fort-1, 6-2 and 6-5 were 
 - **A shell that will last.** A stunned Koopa wakes after a while, even in hand. Before the run-up with a shell, the director rehearses the whole climb on the private emulator and withholds the flight if the shell is not still held at the end; Mario then stomps the Koopa again for a fresh one. No takeoff toward a shell wall happens without a shell. If the carrier is not at its spot, Mario leaves the room and comes back, which restores it, and that verdict stands until he does.
 - **Steps that cost a hit.** The explorer discards a rehearsed step that ends in a smaller form, and the director does not recommend one while another move is rated safe. With no mapped step to weigh against, a move that collects a visible power-up is the recommendation.
 - **Grab blocks one at a time.** The check for which grab blocks a route depends on is per block: the top of a tall column can stay, since big Mario runs under it.
+- **Vertical rooms.** A vertical room wraps left to right, in the platform map and in the explorer’s tile distances. A room the offline extraction could not reach, such as the pipe room behind 7-1’s door, is mapped from the live game the first time Mario stands in it. The vertical menu gained the explorer’s range of runs and jumps and lined-up pipe entries. In a connector room, entering the pipe over the starting point is no longer offered from beneath it.
 - **Dying on a mapped connection** makes it expensive for the next 300 decisions, so the next life goes another way if the map has one.
 - **Giant Land exit pipe.** The sideways exit in World 4 uses its own tiles and is now recognized. [Portals](../service/course-motor.ts)
 - **Autoscroll.** Three changes: heading for a drop-off edge counts as lining up the takeoff while Mario stands directly above the lower deck; a “back up, then take a running jump” move exists for ledges higher than a standing jump; and when the quick menu’s best suggestion only holds position, the full planner is used if it can offer a rehearsed route through the scrolling room. [Scroll goals](../scripts/course-goals.ts) · [Quick menu](../scripts/course-decision-menu.ts) · [Verified planner](../scripts/verified-course.ts)

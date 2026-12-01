@@ -466,6 +466,10 @@ export async function openDirectedCourse(
       if (followEvidence?.stomp) move.kind = move.text = "Take the planned stomp jump";
       if (!equivalent) byId.set("follow",move);
     }
+    // In a connector room the pipe over the starting point leads back to
+    // where Mario came from on the map. Entering it is not offered from there.
+    if (stage.category === "transit" && key === entryRoom && Math.abs(pose.x - entryPoint.x) < 48)
+      for (const [id, m] of byId) if (/^enter (overhead pipe|up|above)/.test(m.kind ?? "")) byId.delete(id);
     // Check conventional door footing on the exact inputs, including overrides.
     onPreparationPhase?.("doorFooting");
     const upMoves = [...byId].filter(([, m]) =>

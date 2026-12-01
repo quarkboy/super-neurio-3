@@ -145,8 +145,9 @@ Every course has cleared at least once; two do not clear in the latest full run 
 
 | Stage | What happens | What it appears to need |
 |---|---|---|
-
-“Known for needing” is from general knowledge of the game, not from examining the run.
+| 6-5 | Hits the decision cap: fumbles at the two grab blocks on the runway, then cannot set up the shell flight. Clears on one mock seed in three with earlier code. | A dependable way to lift each grab block (the lift move is not offered from where the route stands him) and to fetch the shell before the takeoff. |
+| 6-7 | Lost all ten lives; earlier it cleared only on the tenth. | Not examined. |
+| 7-6 | Clears, but only on the seventh life; six run out the level clock in the middle of the shaft. | Fewer wasted turns on the first up lift and at the block row. |
 
 ### Fixes from the survey
 

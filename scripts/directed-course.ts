@@ -45,45 +45,84 @@ const readyMap = (raw) =>
 
 type ShellSighting = ReturnType<SeenMemory["knownActors"]>[number];
 
-function verticalChoices(p) {
+function verticalChoices(p, aim?: { x: number; y: number } | null) {
   const hold = (mask: number, frames: number) =>
     Array<number>(frames).fill(mask);
   const moves = [
     { kind: "wait", masks: hold(0, 20) },
-    { kind: "jump left", masks: [66, ...hold(67, 30)] },
-    { kind: "jump right", masks: [130, ...hold(131, 30)] },
-    { kind: "jump up", masks: [0, ...hold(1, 32)] },
-    { kind: "enter below", masks: hold(32, 32) },
-    { kind: "enter above", masks: [0, ...hold(17, 36)] },
+    // Long enough to sit out part of a Piranha Plant's cycle.
+    { kind: "wait", masks: hold(0, 45) },
+    { kind: "wait", masks: hold(0, 90) },
   ];
   // The map now plans these rooms too, so the menu needs the same range of
   // runs and jumps the explorer rehearses with.
   for (const [dir, side] of [[128, "right"], [64, "left"]] as const) {
     for (const n of [12, 36]) moves.push({ kind: "run " + side, masks: hold(dir | 2, n) });
-    moves.push({ kind: "hop " + side, masks: [...hold(dir | 3, 18), ...hold(dir, 14)] });
+    moves.push({ kind: "hop " + side, land: true, masks: [...hold(dir | 3, 18), ...hold(dir, 60)] });
+    // Each jump runs until Mario lands; a move that stops in mid-air leaves
+    // the next decision to start from a fall.
     for (const n of [13, 28, 48])
-      moves.push({ kind: "jump " + side, masks: [dir | 2, ...hold(dir | 3, n), ...hold(dir | 2, Math.max(0, 52 - n))] });
-    moves.push({ kind: "running jump " + side, masks: [...hold(dir | 2, 12), ...hold(dir | 3, 31), ...hold(dir | 2, 14)] });
-    moves.push({ kind: "jump " + side + ", then back", masks: [dir | 2, ...hold(dir | 3, 16), ...hold((192 ^ dir) | 3, 24), ...hold(0, 10)] });
+      moves.push({ kind: "jump " + side, land: true, masks: [dir | 2, ...hold(dir | 3, n), ...hold(dir | 2, 110 - n)] });
+    for (const [n, drift] of [[28, 14], [48, 24]])
+      moves.push({ kind: "jump " + side + " and drop straight", land: true,
+        masks: [dir | 2, ...hold(dir | 3, n), ...hold(dir | 2, drift), ...hold(0, 100 - n - drift)] });
+    // Mario jumps higher the faster he is running: a standing jump tops out
+    // near 70 px, and a five-tile step needs a real run-up.
+    for (const run of [12, 26, 40])
+      moves.push({ kind: "running jump " + side, land: true, masks: [...hold(dir | 2, run), ...hold(dir | 3, 31), ...hold(dir | 2, 80)] });
+    // Up past the end of a ledge first, then over onto it.
+    for (const rise of [14, 18, 22])
+      moves.push({ kind: "jump up, then " + side, land: true, masks: [2, ...hold(3, rise), ...hold(dir | 3, 24), ...hold(dir, 80)] });
+    moves.push({ kind: "jump " + side + ", then back", land: true, masks: [dir | 2, ...hold(dir | 3, 16), ...hold((192 ^ dir) | 3, 24), ...hold(0, 70)] });
+    moves.push({ kind: "step off " + side, land: true, masks: [...hold(dir, 14), ...hold(0, 90)] });
   }
-  moves.push({ kind: "jump up", masks: [2, ...hold(3, 32), ...hold(2, 24)] });
+  moves.push({ kind: "jump up", land: true, masks: [2, ...hold(3, 32), ...hold(2, 80)] });
+  // Toward the route's next landing: a spread of jump heights, of moments to
+  // start moving across and of how long to keep moving, so that one of them
+  // comes down on a foothold as small as a single block.
+  const here = position(p);
+  if (aim && Math.abs(aim.x - here.x) <= 96) {
+    const dir = aim.x > here.x ? 128 : 64, side = dir === 128 ? "right" : "left";
+    for (const rise of [12, 20, 31])
+      for (const delay of [0, 10, 18])
+        for (const drift of [4, 8, 12, 16, 22, 30])
+          moves.push({ kind: "aimed jump " + side, land: true,
+            masks: Array.from({ length: 110 }, (_, f) => (f < rise ? 1 : 0) | (f >= delay && f < delay + drift ? dir : 0)) });
+  }
+  // Mario keeps bouncing on a note block. The high jump (86 px) comes from
+  // pressing A as the block throws him, so the press is tried at each moment
+  // of the bounce.
+  const cart = Buffer.from(p.cart, "base64"), col = Math.floor(here.x / 16), row = Math.floor(here.feet / 16);
+  const bouncing = [-1, 0, 1].some((dc) => [0, 1, 2, 3].some((dr) => stageTile(cart, col + dc, row + dr, true) === 0x2e));
+  if (bouncing)
+    for (const [dir, side] of [[128, "right"], [64, "left"]] as const) {
+      if (aim && (aim.x > here.x ? 128 : 64) !== dir) continue;
+      for (let wait = 0; wait <= 39; wait += 3)
+        for (const [delay, drift] of [[0, 12], [0, 30], [10, 16], [14, 20], [18, 24], [22, 24]])
+          moves.push({ kind: "spring jump " + side, land: true,
+            masks: [...hold(0, wait), ...Array.from({ length: 100 }, (_, f) => (f < 24 ? 1 : 0) | (f >= delay && f < delay + drift ? dir : 0))] });
+    }
   // Line up with a nearby pipe mouth before pressing into it, as the
   // horizontal menu does.
   const at = position(p);
   for (const pipe of verticalStageRoom(p).portals) {
     if (!pipe.name.endsWith("pipe") || Math.abs(pipe.x - at.x) > 82 || Math.abs(pipe.y - at.feet) > 128) continue;
     const dir = pipe.x > at.x ? 128 : 64;
+    const mouth = { x: pipe.x, y: pipe.y };
     if (pipe.name === "side pipe") {
-      moves.push({ kind: "enter side pipe", masks: hold(dir, 72) });
+      moves.push({ kind: "enter side pipe", masks: hold(dir, 72), mouth });
       continue;
     }
-    for (const n of [4, 12, 24]) {
+    // A mouth accepts Mario only within a few pixels of its centre (measured:
+    // about ±6 px from below), so the walk-up comes in fine steps. The longer
+    // ones cross a low slot to a mouth at its far end.
+    for (let n = 2; n <= 62; n += 4) {
       if (pipe.y + 20 < at.feet) {
-        moves.push({ kind: "enter overhead pipe", masks: overheadPipeInputs(dir, n) });
-        moves.push({ kind: "enter overhead pipe", masks: [0, ...hold(dir | 17, n), ...hold(17, 40), ...hold(16, 45)] });
-      } else moves.push({ kind: "enter down", masks: [...hold(dir | 32, n), ...hold(32, 60)] });
+        moves.push({ kind: "enter overhead pipe", mouth, masks: [...hold(dir, n), ...hold(0, 4), ...hold(17, 24), ...hold(16, 30)] });
+        if (n <= 24) moves.push({ kind: "enter overhead pipe", mouth, masks: [0, ...hold(dir | 17, n), ...hold(17, 40), ...hold(16, 45)] });
+      } else moves.push({ kind: "enter down", mouth, masks: [...hold(dir | 32, n), ...hold(32, 60)] });
     }
-    if (pipe.y + 20 < at.feet) moves.push({ kind: "enter overhead pipe", masks: [0, ...hold(17, 90)] });
+    if (pipe.y + 20 < at.feet) moves.push({ kind: "enter overhead pipe", mouth, masks: [0, ...hold(17, 90)] });
   }
   const r = Buffer.from(p.ram, "base64");
   moves.push(...evasiveJumps(r));
@@ -391,7 +430,7 @@ export async function openDirectedCourse(
       ? null
       : await menu(live, p, room, follow, true, seen, samples, false, true, predictMotion,
           {motionPolicy,groundSpeedPauses,swimEntry});
-    const byId = motor ? new Map(motor.byId) : verticalChoices(p);
+    const byId = motor ? new Map(motor.byId) : verticalChoices(p, edge?.action === "jump" ? edge : null);
     for (const move of sandEscapes(ram)) byId.set(move.id,move);
     // A flight is several decisions long: back up, run the whole runway,
     // take off under the opening, climb, then steer onto the landing. The
@@ -466,6 +505,11 @@ export async function openDirectedCourse(
       if (followEvidence?.stomp) move.kind = move.text = "Take the planned stomp jump";
       if (!equivalent) byId.set("follow",move);
     }
+    // With a mapped route, the only pipe worth lining up with is the one it
+    // names. A neighbouring mouth can lead straight back down.
+    if (fixed)
+      for (const [id, m] of byId)
+        if (m.mouth && (m.mouth.x !== fixed.x || m.mouth.y !== fixed.y)) byId.delete(id);
     // In a connector room the pipe over the starting point leads back to
     // where Mario came from on the map. Entering it is not offered from there.
     if (stage.category === "transit" && key === entryRoom && Math.abs(pose.x - entryPoint.x) < 48)
@@ -497,34 +541,51 @@ export async function openDirectedCourse(
     const riskSamples = motor?.effectiveRngSamples ?? courseRngSamples(p, samples);
     const knownLandings = riskSamples > 1 ? seen.bounds(key) : undefined;
     const exact = entries.filter(([, m]) => !m.estimate);
-    const batch = exact.length ? await live.next({
+    // The host takes a limited number of moves per request.
+    const batch = { forecasts: [] as any[] };
+    for (let at = 0; at < exact.length; at += 96) {
+      const part = exact.slice(at, at + 96);
+      const reply = await live.next({
       op: "probe_course",
       summarize_rng: true,
       endpoints: "reuse",
-      moves: exact.map(([, m]) => ({
+      moves: part.map(([, m]) => ({
         masks: m.masks,
-        jump: false,
+        jump: Boolean(m.land),
         skip_onward: true,
         rng_samples: riskSamples,
         ...((m.unseenDir || !m.p) && !m.kick && stage.category !== "bonus" &&
           {check_next:true, scroll_window:true, prune_resting:true, immediate_evasion:true, swim_follow:swimEntry,
            known_landing_x:knownLandings && [knownLandings.minX,knownLandings.maxX]}),
       })),
-    }) : { forecasts: [] };
+    });
+      batch.forecasts.push(...reply.forecasts);
+    }
     let exactIndex = 0;
     const forecasts = entries.map(([, m]) => m.estimate ? undefined : batch.forecasts[exactIndex++]);
+    // A move that runs until landing is played for exactly as long as its forecast took.
+    for (const [i, [, m]] of entries.entries())
+      if (m.land && forecasts[i]?.frames) m.masks = m.masks.slice(0, forecasts[i].frames);
     const traps = [];
     for (const [i,[,move]] of entries.entries()) {
       const f = forecasts[i];
       if (!f || f.card || roomKey(f) !== key || move.transition) continue;
+      // Walking into a pipe the route does not want carries Mario off somewhere else.
+      if (room.verticalRows && !move.mouth && Buffer.from(f.ram, "base64")[0x571]) move.strandedLanding = true;
       if (f.follow?.masks?.length) move.follow = witnessedEscape(f);
       else if (forcedScroll(p) && f.neutral_handoff) move.follow = witnessedRelease(f) ?? move.follow;
-      if (trappedHandoff(f)) move.strandedLanding = true;
+      // A foothold beside a wall Piranha Plant is never safe to stand on for
+      // long, but it is safe to land on and leave at the next decision.
+      const brief = room.verticalRows && !f.neutral_damage && (f.neutral_death ?? 0) >= 30 &&
+        f.rng.survived === f.rng.samples && !f.rng.damaged;
+      if (trappedHandoff(f) && !brief) move.strandedLanding = true;
       if (move.strandedLanding && f.rng.survived) traps.push(move);
     }
     const targetX = resource?.x ?? advice?.target?.x ?? fixed?.x ?? room.goal?.x ?? pose.x;
     traps.sort((a,b) => Math.abs((a.end?.x ?? pose.x)-targetX) - Math.abs((b.end?.x ?? pose.x)-targetX));
-    const earlier = await earlierHandoffs(live,traps.slice(0,3),riskSamples,
+    // In a vertical room an early pause is a pause in mid-air: the next
+    // decision would start from a fall, with no footing to plan from.
+    const earlier = await earlierHandoffs(live,room.verticalRows ? [] : traps.slice(0,3),riskSamples,
       {targetX, known:seen.bounds(key), sameRoom:f => roomKey(f) === key});
     for (const [index,{move,forecast}] of earlier.entries()) {
       const id = "earlier"+index;
@@ -716,6 +777,18 @@ export async function openDirectedCourse(
           best = score;
           local = { id, end, prerequisite: usefulShell };
         }
+      }
+    }
+    // Standing where an exit is used from, with every way into it forecast
+    // as harmful right now, the thing in the way is timing: a Piranha Plant
+    // out of its pipe, say. Waiting is then the move, not a hop elsewhere.
+    if (fixed && !fixed.path.first && !routed && !pickup) {
+      const enters = entries.filter(([, m]) => /^enter/.test(m.kind ?? ""));
+      const opens = enters.some(([id]) => considered[id].transition && considered[id].category !== "danger");
+      if (!opens && enters.some(([id]) => considered[id].category === "danger")) {
+        const wait = entries.filter(([id, m]) => m.kind === "wait" && considered[id].category !== "danger")
+          .sort((a, b) => a[1].masks.length - b[1].masks.length)[0];
+        if (wait) local = {id: wait[0], end: considered[wait[0]].end};
       }
     }
     // With no mapped step to weigh it against, a move that collects a

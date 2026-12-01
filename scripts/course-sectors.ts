@@ -28,6 +28,7 @@ import {
   switchSwap,
   avoidCost,
   HIDDEN,
+  SPRING,
   sectorVersion,
   tileMaterials,
   type SectorData,
@@ -212,6 +213,7 @@ export async function prepareSectors(
           }
         }
       }
+    if (vertical) pairVerticalPipes(cart, cols, rows, portals, id, tiles);
     const card = room.landmarks.find((t) => t.name === "goal card");
     layouts.push({
       key: room.key,
@@ -237,16 +239,24 @@ export async function prepareSectors(
         ...path,
         { x: portal.x, y: portal.y, junction: portal.junction },
       ];
-      const { rooms } = await host.next({
+      let { rooms } = await host.next({
         op: "linked_layout",
         path: nextPath,
       });
+      // The forced junction refuses some doors that open in play. Walk
+      // through those the way the player does.
+      let walked = false;
+      if (!rooms.length && portal.name === "door") {
+        nextPath[nextPath.length - 1] = { ...nextPath.at(-1)!, door: true };
+        ({ rooms } = await host.next({ op: "linked_layout", path: nextPath }));
+        walked = rooms.length > 0;
+      }
       if (!rooms.length) continue;
       portal.dest = insert(rooms[0], nextPath);
       // A level with no junction table swaps to its other layout and leaves
       // Mario where he stood, at the foot of the door. The loader alone
       // reports a placeholder position for those.
-      const { x, feet } = portal.name === "door" && !doorLinks
+      const { x, feet } = portal.name === "door" && !doorLinks && !walked
         ? { x: portal.x, feet: portal.y + 16 }
         : position(rooms[0]);
       portal.arrival = { x, feet };
@@ -270,6 +280,98 @@ function stationaryEnemies(cart: Buffer, cols: number) {
   for (let i = 0x1b41; i + 2 < 0x1bd0 && cart[i] !== 255; i += 3)
     if (cart[i] === 0x33) cells.push((cart[i + 2] & 31) * cols + cart[i + 1]);
   return cells;
+}
+
+// Where each transit pipe of a vertical room comes out, read from the level's
+// own tiles. The game carries Mario along the pipe's body, so following the
+// body from one mouth, round any elbows, to the next mouth gives the pair.
+// Sideways steps are only taken along horizontal body or corner tiles, since
+// two upright pipes can stand side by side; a crossing is passed straight
+// through, since an upright pipe can run behind a level one.
+function pairVerticalPipes(cart: Buffer, cols: number, rows: number, portals: Portal[], id: number, materials: number[]) {
+  const tile = (c: number, r: number) => (c < 0 || c >= cols || r < 0 || r >= rows ? -1 : cart[r * cols + c]);
+  const upright = new Set([0xba, 0xbb]), level = new Set([0x99, 0x9d]);
+  const corner = new Set([0x50, 0x4d, 0x4c, 0x51, 0x4e, 0x4f, 0x52, 0x53]), crossing = new Set([0xa3, 0xa4, 0xa5, 0xa6, 0xa8, 0xa9, 0xaa, 0xab,
+    // A sideways pipe can also lie across an upright one.
+    0xb6, 0xb7, 0xb8, 0xb9]);
+  const mouth = new Set([0x91, 0x92]);
+  const cap = new Set([0x9a, 0x9e]);
+  for (const pipe of portals) {
+    if (!/^(transit|side) pipe$/.test(pipe.name) || pipe.dest !== undefined) continue;
+    const side = pipe.name === "side pipe";
+    // A transit mouth is two tiles wide, named by its right tile's left edge.
+    // A sideways mouth is the end cap of a level pipe, named by its lower tile.
+    const col = side ? pipe.x >> 4 : (pipe.x >> 4) - 1, row = side ? (pipe.y >> 4) - 1 : pipe.y >> 4;
+    const runs = (t: number) => upright.has(t) || corner.has(t) || crossing.has(t);
+    const along = (t: number) => level.has(t) || corner.has(t);
+    let first: number[];
+    if (side) {
+      if (!cap.has(tile(col, row))) continue;
+      const right = along(tile(col + 1, row)), left = along(tile(col - 1, row));
+      if (right === left) continue;
+      first = [col + (right ? 1 : -1), row];
+      // Mario walks into a sideways mouth, so there must be floor in front of it.
+      if (!(materials[(row + 1) * cols + col + (right ? -1 : 1)] > 0)) {
+        pipe.usable = false;
+        continue;
+      }
+    } else {
+      // Which way the pipe runs from this mouth. A level pipe lying against
+      // the mouth's open side is not part of it.
+      const below = runs(tile(col, row + 1)), above = runs(tile(col, row - 1));
+      if (below === above) continue;
+      first = [col, row + (below ? 1 : -1)];
+      // A mouth resting on a level pipe is where that pipe turns upward, not
+      // an opening: Mario gets in through the level pipe's own end.
+      if (level.has(tile(col, row + (below ? -1 : 1)))) {
+        pipe.usable = false;
+        continue;
+      }
+    }
+    const own = (c: number, r: number) => side ? c === col && (r === row || r === row - 1) : r === row && (c === col || c === col + 1);
+    // A level pipe is two tiles high; follow both rows from a sideways mouth.
+    const seen = new Set<number>(), queue = side ? [first, [first[0], first[1] - 1]] : [first];
+    let end: { c: number; r: number; dc: number; dr: number } | null = null;
+    let capEnd: typeof end = null;
+    while (queue.length && !end) {
+      const [c, r] = queue.pop()!;
+      if (seen.has(r * cols + c)) continue;
+      seen.add(r * cols + c);
+      const here = tile(c, r);
+      for (const [dc, dr] of [[0, 1], [0, -1], [1, 0], [-1, 0]]) {
+        const next = tile(c + dc, r + dr);
+        if (own(c + dc, r + dr)) continue;
+        if (dr) {
+          if (mouth.has(next)) {
+            // A mouth resting on a level pipe is not joined to it: the game
+            // only turns Mario at an elbow, and carries him on to the far cap.
+            if (level.has(here)) continue;
+            end = { c: c + dc, r: r + dr, dc, dr };
+            break;
+          }
+          if (upright.has(next) || corner.has(next) || crossing.has(next)) queue.push([c + dc, r + dr]);
+        } else if (!crossing.has(here) && along(here)) {
+          // The far cap of the same level pipe is an end only if nothing
+          // better turns up: a pipe that also rises ends at its upright mouth.
+          if (cap.has(next)) { capEnd ??= { c: c + dc, r: r + dr, dc, dr }; continue; }
+          if (along(next)) queue.push([c + dc, r + dr]);
+        }
+      }
+    }
+    // A level pipe capped at both ends with no upright run is a ledge, not a way through.
+    end ??= capEnd;
+    if (!end) continue;
+    pipe.dest = id;
+    if (end.dr) {
+      // Arriving by moving up, Mario comes out on top; moving down, underneath.
+      const left = tile(end.c, end.r) === 0x91 ? end.c : end.c - 1;
+      pipe.arrival = end.dr < 0 ? { x: (left + 1) * 16, feet: end.r * 16 } : { x: (left + 1) * 16, feet: (end.r + 1) * 16 + 16 };
+    } else {
+      // Out of a sideways mouth, beside it at the level of its lower tile.
+      const lower = tile(end.c, end.r) === 0x9e ? end.r : end.r + 1;
+      pipe.arrival = { x: (end.c + end.dc) * 16 + 8, feet: (lower + 1) * 16 };
+    }
+  }
 }
 
 // A door can open in mid-air. Mario's first footing is whatever is below it.
@@ -350,10 +452,12 @@ export class CourseSectorRoutes {
       const tiles = tileMaterials(cart, cols, rows, vertical, Number(key.split("/")[0]));
       const card = room.landmarks.find((t) => t.name === "goal card");
       const boss = room.landmarks.find((t) => ["Boom Boom", "Koopaling", "Bowser"].includes(t.name));
+      const mapped = room.portals.map(({ dormant, ...t }) => ({ ...t, usable: !t.hidden && hasDoorFooting(t, cart, vertical) }));
+      if (vertical) pairVerticalPipes(cart, cols, rows, mapped, this.atlas.layouts.length, tiles);
       this.atlas.layouts.push({
         key, selector: selector(cart), vertical,
         graph: buildSectors(cols, rows, tiles, vertical),
-        portals: room.portals.map(({ dormant, ...t }) => ({ ...t, usable: !t.hidden && hasDoorFooting(t, cart, vertical) })),
+        portals: mapped,
         ...(card ? { card: { x: card.x, feet: card.y } } : {}),
         ...(boss ? { boss: { x: boss.x, feet: boss.y + 8 } } : {}),
       });
@@ -393,6 +497,8 @@ export class CourseSectorRoutes {
       // The game does not rewrite the map while a P-switch runs; it reads
       // bricks as coins and coins as bricks until the timer ends.
       if (Buffer.from(p.ram, "base64")[0x567]) tiles = switchSwap(tiles);
+      // A note block is drawn as a sprite while it dips under Mario; it is still there.
+      for (let i = 0; i < tiles.length; i++) if (graph.tiles[i] === SPRING) tiles[i] = SPRING;
       const changed = [];
       for (let i = 0; i < tiles.length; i++)
         if (graph.tiles[i] !== tiles[i]) changed.push(i);

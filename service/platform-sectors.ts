@@ -2,7 +2,7 @@ import { stageTile } from "./stage-routes.ts";
 
 // Immutable cache format. Each edge is tagged for every form that can use it.
 // Suits with the same body size share the flood fill and motion samples.
-export const sectorVersion = 24;
+export const sectorVersion = 40;
 const AIR = 0,
   LEDGE = 1,
   SOLID = 2,
@@ -18,6 +18,9 @@ export const HAZARD = 7;
 // It is below SOLID so every "is this open" comparison treats it as air.
 export const HIDDEN = -1;
 const hiddenTiles = [0x44, 0x45, 0x46];
+// A note block: solid, and a jump taken from it goes higher (measured: 86 px
+// against 70 from the ground).
+export const SPRING = 8;
 // A coin is air until a P-switch runs; then coins are bricks and bricks are coins.
 export const COIN = -2;
 const passable = (tile: number) => tile < SOLID || tile === HAZARD;
@@ -94,7 +97,7 @@ export function tileMaterials(
               : t === 0x32
                 ? GRAB
                 : t >= cart[0x1e98 + (t >> 6)]
-                  ? SOLID
+                  ? t === 0x2e ? SPRING : SOLID
                   : t >= cart[0x1e94 + (t >> 6)]
                     ? LEDGE
                     : AIR,
@@ -207,7 +210,7 @@ function connections(
         if (
           x < b.left ||
           x >= b.right ||
-          ![SOLID, LEDGE].includes(at(d, neighbor, row))
+          ![SOLID, SPRING, LEDGE].includes(at(d, neighbor, row))
         )
           continue;
         best.set("bump/" + c + "/" + neighbor, {
@@ -280,8 +283,9 @@ function connections(
       dx = end - start;
     // 68 is the jump that just clears a four-tile step under a low ceiling,
     // where the full 82 would hit it.
-    for (const apex of [0, 22, 52, 68, 82, Math.max(112, -dy + 32)]) {
-      const flight = apex > 82;
+    const spring = at(d, Math.floor(start / 16), Math.floor(a.top / 16)) === SPRING;
+    for (const apex of [0, 22, 52, 68, 82, ...(spring ? [86] : []), Math.max(112, -dy + 32)]) {
+      const flight = apex >= 112;
       if (flight && !(forms & TAIL)) continue;
       // Measured in the game: a jump of this height is in the air for about
       // 12.5 + 0.62 × height frames, plus the extra fall to a lower landing at
@@ -296,10 +300,20 @@ function connections(
       )
         continue;
       if (!apex && (dy < 0 || (dy > 0 && Math.abs(dx) < 8))) continue;
+      // Measured: a standing jump rises 71 px, 78 after a 14 px run and 86
+      // after 41 px. A five-tile step needs that much floor behind the
+      // takeoff. Steps up to 78 px are left alone: Mario usually arrives
+      // at the takeoff already moving.
+      if (!flight && -dy > 78 && !(spring && apex === 86)) {
+        const room = dx > 0 ? start - a.left - 8 : dx < 0 ? a.right - 8 - start : Math.max(start - a.left - 8, a.right - 8 - start);
+        if (room < 40) continue;
+      }
       const peak = apex
         ? Math.sqrt(apex) / (Math.sqrt(apex) + Math.sqrt(apex + dy))
         : 0;
-      for (const late of apex && Math.abs(dy) >= 32 ? [false, true] : [false]) {
+      // How late in the jump Mario moves across. Off a note block he can go
+      // straight up beside a ledge and only then step over onto it.
+      for (const late of apex && Math.abs(dy) >= 32 ? (spring && apex === 86 ? [0, 1, 2] : [0, 1]) : [0]) {
         const steps = Math.max(
           2,
           Math.ceil((Math.abs(dx) + Math.abs(dy) + 2 * apex) / 5),
@@ -313,7 +327,7 @@ function connections(
         const bricks = new Set<number>();
         for (let s = 1; s <= steps && !blocked; s++) {
           const t = s / steps,
-            x = start + dx * (late ? t * t : t);
+            x = start + dx * t ** (late + 1);
           const feet = apex
             ? a.top - apex + apex * (1 - t / peak) ** 2
             : a.top + dy * t * t;
@@ -349,7 +363,7 @@ function connections(
                 hazard = true;
                 continue;
               }
-              if (tile === SOLID || tile === RISE || tile === FALL) {
+              if (tile === SOLID || tile === SPRING || tile === RISE || tile === FALL) {
                 blocked = true;
                 break;
               }

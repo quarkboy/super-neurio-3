@@ -132,11 +132,14 @@ export function progressRating(goal, from, candidate, move, risk, forecast?, bef
     if (risk?.damaged || (risk && risk.survived < risk.samples)) return "risk of damage or death";
     if (candidate.category === "danger") return "unsafe";
     if (candidate.transition || risk?.objectives) return "reaches objective";
-    if (!candidate.footingChecked && !candidate.reactionLanding && !candidate.replayedLanding)
+    if (!candidate.footingChecked && !candidate.reactionLanding && !candidate.replayedLanding &&
+        goal.target?.label !== "open water")
       return "continuation unchecked";
     if (goal.kind === "scroll-wait")
       return candidate.neutralDeath || candidate.neutralDamage ? "needs a timely departure" : "holds safe footing";
     const end = candidate.end, g = goal.target;
+    // A point in open water is reached by swimming to it, not by landing.
+    if (g.label === "open water" && end && Math.hypot(end.x-g.x,end.feet-g.y) <= 20) return "reaches route point";
     if (candidate.supported && end && Math.abs(end.feet-g.y)<=4 &&
       (g.label === "platform" ? end.x >= g.left && end.x < g.right : Math.abs(end.x-g.x)<=8)) return "reaches route point";
     if (takeoffGain(goal,from,candidate)>4) return "lines up the takeoff";

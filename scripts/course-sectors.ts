@@ -432,6 +432,36 @@ export class CourseSectorRoutes {
   scrollPoint(state, pose, ram, seen, previous) {
     if (!state) return null;
     const suit = ram[0xed], graph = state.graph, layer = graph.layers[suit === 0 ? 0 : 1];
+    // Under water there are no decks to hop between: the way on is whatever
+    // open water leads toward the exit. Follow the shortest swim through the
+    // tile map and aim a few tiles along it, staying on screen.
+    if (ram[0x575]) {
+      const exit = state.layout.card ?? state.layout.portals.find(p => p.usable);
+      const open = (c: number, r: number) => c >= 0 && c < graph.cols && r >= 1 && r < graph.rows - 1 &&
+        graph.tiles[r * graph.cols + c] <= 0 && graph.tiles[(r - 1) * graph.cols + c] <= 0;
+      const start = [Math.floor(pose.x / 16), Math.floor((pose.feet - 1) / 16)];
+      const ahead = Math.min(Math.floor((pose.camera + 232) / 16), exit ? Math.floor(exit.x / 16) : graph.cols - 1, start[0] + 10);
+      const from = new Map<number, number>([[start[1] * graph.cols + start[0], -1]]), queue = [start];
+      let end = -1;
+      for (let i = 0; i < queue.length && end < 0; i++) {
+        const [c, r] = queue[i];
+        if (c >= ahead) { end = r * graph.cols + c; break; }
+        for (const [nc, nr] of [[c + 1, r], [c, r - 1], [c, r + 1], [c - 1, r]]) {
+          const key = nr * graph.cols + nc;
+          // Not back off the left of the screen.
+          if (!open(nc, nr) || from.has(key) || nc * 16 < pose.camera + 16) continue;
+          from.set(key, r * graph.cols + c);
+          queue.push([nc, nr]);
+        }
+      }
+      if (end >= 0) {
+        const path = [];
+        for (let at = end; at >= 0; at = from.get(at)!) path.push(at);
+        path.reverse();
+        const cell = path[Math.min(path.length - 1, 4)], c = cell % graph.cols, r = Math.floor(cell / graph.cols);
+        return {x: c * 16 + 8, y: (r + 1) * 16, left: c * 16, right: c * 16 + 16, label: "open water"};
+      }
+    }
     // Keep the landing target during a jump. Nearest static footing can
     // change under Mario before he has actually reached the new platform.
     if (ram[0xd8] && previous?.x >= pose.camera && previous.left <= pose.x + 256)

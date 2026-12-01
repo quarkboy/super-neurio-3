@@ -84,7 +84,7 @@ function verifiedScrollMove(v, id) {
   if (!c || c.category === "danger" || v.byId.get(id).strandedLanding) return false;
   if (c.matchedWitness && !r) return true;
   return r?.samples > 0 && r.survived === r.samples && !r.damaged &&
-    (c.footingChecked || c.reactionLanding ||
+    (c.footingChecked || c.reactionLanding || v.scrollPoint?.label === "open water" ||
       (c.replayedLanding && !c.neutralDeath && !c.neutralDamage) || c.transition || r.objectives);
 }
 function framesUntilHazard(candidate) {
@@ -149,7 +149,9 @@ export function presentMenu(v, p, _legacyNotes, compact, stageId = "", history =
         // Directly below a higher deck, the useful first move can lead
         // away from the landing and toward the graph's takeoff position.
         const setupGain = takeoffGain(v.shortGoal,pos,c);
-        return (objective ? 400 : 0) + (recovered ? 100 : 0) + (c.supported ? 70 : 0) +
+        // Swimming, anywhere in the water is as good as footing.
+        const wet = v.scrollPoint?.label === "open water";
+        return (objective ? 400 : 0) + (recovered ? 100 : 0) + (c.supported || wet ? 70 : 0) +
           waitScore + Math.max(-160,Math.min(160,2*routeGain)) + (reaches ? 100 : 0) +
           (setupGain > 4 && !reaches ? 75 + Math.min(32,setupGain) : 0) +
           Math.min(64,c.camera-pos.camera) - Math.max(0,screenX-144) - reactionCost;

@@ -25,6 +25,15 @@ export function swimManeuvers() {
     // The short run-ups leave the water at once, before a patrolling fish arrives.
     for (const n of [1,4,8,12]) moves.push({kind, jump:true,
       masks:[...strokes(dir | 16,n,7), ...repeat(dir | 17,24), ...repeat(dir,32)]});
+  // Over an obstacle: up first, then across, or both at once with quicker
+  // strokes. And along the bottom of a ceiling: across with no strokes.
+  for (const [side, dir] of [["right", 128], ["left", 64]] as const) {
+    for (const up of [2, 4, 7])
+      for (const across of [3, 6])
+        moves.push({kind: "swim up, then " + side, masks: [...strokes(0,up,8), ...strokes(dir,across,8)], jump:false});
+    for (const n of [6, 12]) moves.push({kind: "swim up and " + side, masks: strokes(dir,n,5), jump:false});
+    for (const n of [24, 48]) moves.push({kind: "sink " + side, masks: repeat(dir,n), jump:false});
+  }
   return moves;
 }
 const ram = (p) => Buffer.from(p.ram, "base64");

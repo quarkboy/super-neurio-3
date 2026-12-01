@@ -117,9 +117,31 @@ Nineteen map-pipe connector rooms clear that never did before, from the pipe-mou
 | 6-5 | Cycled through the pipes | Needs a leaf, a runway cleared of grab blocks, a fresh Koopa shell carried up a 304 px shaft in flight, the shell kicked from the ledge to clear two Nippers and one brick, and a tail swipe for the other brick. None of that was planned. | Clears (life 1, 314 decisions, 19,402 frames) |
 | 5-tower-up | Stuck in a pipe loop | Went back down the arrival pipe instead of searching for the unused exit, then had no way to use the vine in the sky room. | Clears (life 1) |
 
+### Full eight-world run, 2 December 2026
+
+On commit 7e5c3a9, same settings as the run above (ten lives, 2,000-decision cap, worlds in parallel): **105 of 107 courses and 185 of 202 stages**, against 101 and 173. Worlds 7 and 8 clear every course, including Bowser’s castle. [Results](../run/mock-full8)
+
+| World | Courses cleared | Stages cleared | Cleared on first life | Lives lost | Courses not cleared |
+|---|---|---|---|---|---|
+| 1 | 10 of 10 | 13 of 15 | 13 | 0 | — |
+| 2 | 12 of 12 | 19 of 20 | 16 | 3 | — |
+| 3 | 14 of 14 | 27 of 31 | 27 | 0 | — |
+| 4 | 12 of 12 | 21 of 23 | 18 | 4 | — |
+| 5 | 17 of 17 | 24 of 26 | 23 | 3 | — |
+| 6 | 15 of 17 | 23 of 27 | 21 | 20 | 6-5, 6-7 |
+| 7 | 14 of 14 | 36 of 37 | 29 | 16 | — |
+| 8 | 11 of 11 | 22 of 23 | 17 | 6 | — |
+
+The stages that are not courses and did not clear are the fifteen spade and N-spade bonus games, which return to the map without a verified clear, and the connector 8-pipe-28-112.
+
+- **6-5** hits the cap. It clears on mock seed 1 with the code up to commit 0a67f2a and fails seeds 2 and 3 on that same code, so its earlier first-life clear was one seed; the route through its grab blocks and shell flight is not reliable.
+- **6-7** lost all ten lives. In the earlier runs it cleared only on its tenth life.
+- **7-6** cleared on its seventh life, as before; six lives ran out the level clock first.
+- A first full run on commit d619c7d scored 104 courses: 7-fort-1 and 7-9 failed there and were fixed before this one. [Results](../run/mock-full7)
+
 ### Still open
 
-Every course has now cleared at least once. 7-2, 5-tower-up, 7-5, 7-9, 8-fort-1, 6-2, 6-5, 7-1, 7-6, 7-4, 7-fort-1, 8-bowser and 7-7 were fixed after the rerun above. 7-1 clears on the first life in 89 decisions. 7-6 has cleared once, on the seventh life (1,188 decisions in all, the clearing life in 56). 7-4 clears on the fourth life in 474 decisions. 7-fort-1 clears on the second life (351 decisions in all, the clearing life in 79). 8-bowser clears on the second life in 652 decisions. 7-7 clears on the third life in 325 decisions. 6-2 and 6-5 are optional for finishing World 6. A full eight-world run on this code is the next check.
+Every course has cleared at least once; two do not clear in the latest full run (6-5 and 6-7, above). 6-2 and 6-5 are optional for finishing World 6.
 
 | Stage | What happens | What it appears to need |
 |---|---|---|
@@ -168,6 +190,7 @@ Every course has now cleared at least once. 7-2, 5-tower-up, 7-5, 7-9, 8-fort-1,
 - **Getting the right power-up (7-fort-1).** A giant ? block (an object, not a tile) is a power-up source. A source that can only be reached with a P-switch running sends Mario to work the switch first; that plan is judged from on top of the switch as well as from where he stands, since the bricks under him may be the ones it removes. A switch brick with plain bricks packed under it is reached by big Mario breaking up through them. The coin ? block (tile 0x63) is not a source, a block that gave big Mario no tail is not chased again, and a room’s blocks count as fresh once he leaves it. A loose block item is chased when the map has no way on in his current form. Under a block to be bumped, a dedicated move tries standing still or a step either way before the jump. [Route](../scripts/course-sectors.ts)
 - **Bowser (8-bowser).** He is beaten by his own weight. Options are scored by castle bricks gone from the arena floor, counted in full only in the columns with no stone under them; while nothing is breaking Mario holds a spot over those columns, where Bowser aims his leap, and once the hole is open he keeps jumping across it. Bowser fallen below the floor counts as beaten. [Scoring](../scripts/directed-course.ts), [combat](../service/stage-combat.ts)
 - **Starmen (7-7).** Munchers are hazards in the map and floor while the star timer ($553) runs. With no way on, the route heads for the nearest Starman block (tile 0x62); with a star running and not enough of it left to reach an exit, for the next block ahead; a star on the loose is caught before anything else. The star comes out moving away from the side of the block Mario met, and one left behind off the screen is gone, so the bump is planned from up to 130 px away: a spread of “keep going N frames, then jump and steer back”, ranked by where Mario ends up and whether the star is still there and heading onward. During a star, options are scored by ground covered per frame. The fourth block can only be hit from below, standing on Munchers, so the run from the third has to be clean. [Route](../scripts/course-sectors.ts), [bump](../scripts/directed-course.ts)
+- **Small-only courses (7-9).** Where the map has a whole way to the end as small Mario and none as big Mario, a move whose forecast picks up a loose power-up is treated as dangerous. [Guard](../scripts/directed-course.ts)
 - **Underwater autoscroll (7-4).** While Mario is in water in an autoscroll room, the scroll target is a waypoint a few tiles along the shortest swim through open water toward the exit, kept on screen, instead of the top of the next platform; reaching it means swimming to it, and standing on the sea floor scores no better than being in the water. The swim menu gained “up, then across”, “up and across” with quicker strokes, and sinking sideways. [Scroll point](../scripts/course-sectors.ts), [swim moves](../service/course-motor.ts)
 - **Directional lifts (7-6).** Measured from saved states of real play: the arrow tile pairs `54 55`, `56 57` and `58 59` carry Mario up, right and left at half a pixel a frame; `5a 5c` starts upward and each hop steps it through up, left, up, right, never down. The tile stays solid, a lift vanishes when Mario’s head meets something, and a sideways lift keeps running with nobody on it. In the map each lift has “ride” footholds along where it can carry him, reachable only from that lift: a line for the fixed kinds, an upward area for the steerable kind, followed one row at a time and bounded at 28 tiles (it ran a little over 850 frames when timed; its true limit is not known). A sideways lift’s ride continues past an obstacle that pushes Mario off and can be boarded again from ordinary ground beyond it. The route search carries which lift Mario is on, read from the object under his feet, so where two lifts’ rides cross a sideways lift is not planned as rising. On a lift the vertical menu offers ride, step-then-ride, ride-then-step and hop-to-turn moves. Spikes in the pipe-room tileset are hazards. [Map](../service/platform-sectors.ts), [menu](../scripts/directed-course.ts)
 - **Where Mario stands, and where he is going.** Menu options are scored by map distance to the spot Mario uses an exit from, as the route is, not to the exit’s own coordinates. An overhead pipe with no floor beneath can be entered from a block right beside its mouth. A pose at the lip of real ground matches that ground rather than whatever touches it.

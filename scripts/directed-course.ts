@@ -19,7 +19,7 @@ import {
 import { stageCombat } from "../service/stage-combat.ts";
 import { CLIMBING, stageDistances, stageTile } from "../service/stage-routes.ts";
 import { CourseSectorRoutes, gatePickupCheck, readSectors, reachableShell, shellGateKey } from "./course-sectors.ts";
-import { footingPlatform, sectorRoute } from "../service/platform-sectors.ts";
+import { footingPlatform, runwayEnd, sectorRoute } from "../service/platform-sectors.ts";
 import { StageRouteAdvisor, searchRoom } from "./search-stage.ts";
 import { CampaignWitness } from "./campaign-trial.ts";
 import { saveFork } from "./encounter-host.ts";
@@ -162,6 +162,7 @@ export async function openDirectedCourse(
   const entryRoom = roomKey(p), entryPoint = position(p);
   // The mapped connection Mario was on when the turn began, in case he dies on it.
   let mappedEdge: {room: string; action: string; x: number; y: number} | null = null;
+  let flightTarget: {x: number; y: number; fromX: number; turn: number; room?: string} | null = null;
   let dryMisses = {room: "", turns: 0};
   let avoidedEdges = new Map<string, {until: number; room: string; action: string; x: number; y: number}>();
   function planningState() {
@@ -249,7 +250,7 @@ export async function openDirectedCourse(
     }
     mappedEdge = fixed ? firstEdge(fixed) : null;
     if (process.env.COURSE_DEBUG)
-      console.error("COURSE_DEBUG route turn " + (turn + 1) + " at " + pose.x + "," + pose.feet + " fixed " +
+      console.error("COURSE_DEBUG route turn " + (turn + 1) + " at " + pose.x + "," + pose.feet + " suit " + suit + (held ? " shell" : "") + (flightReady ? " P" : "") + " fixed " +
         (fixed ? fixed.name + "@" + fixed.x + "," + fixed.y + " first " + firstKey(fixed) + " cost " + Math.round(fixed.path.cost) : "none") +
         " avoiding " + avoid.map(a => [a.action, a.x, a.y].join("/")).join(" ") +
         " blocked " + [...blockedEdges].filter(([, until]) => until > turn).map(([k]) => k.split("/").slice(-3).join("/")).join(" "));
@@ -270,16 +271,21 @@ export async function openDirectedCourse(
       previousSource = null;
     }
     const needShell = gate && (seekingShellGate !== null || Math.abs(gate.fromX - pose.x) < 320);
-    if (needShell && edge?.shell && !held) seekingShellGate = gateKey;
+    // A flight on the way to the wall is one-way, so the shell is fetched before takeoff.
+    if (needShell && (edge?.shell || edge?.flight) && !held) seekingShellGate = gateKey;
     const shell =
       seekingShellGate
         ? reachableShell(seen.shellSources(key, pose), pose, state.graph, suit, flightReady, gate, previousSource)
         : null;
+    if (process.env.COURSE_DEBUG && gate)
+      console.error("COURSE_DEBUG shell gate " + gate.action + "@" + gate.fromX + " needShell " + Boolean(needShell) + " seeking " + seekingShellGate +
+        " sources " + JSON.stringify(seen.shellSources(key, pose).map(a => [a.name, a.x, a.feet, a.visible, a.stunned])) + " picked " + (shell ? shell.name + "@" + shell.x : "none"));
     previousSource = shell?.sighting ?? null;
     if (shell?.atOrigin) shell.sighting.checkingOrigin = true;
     const source = shell && shell.name + " " +
       (shell.visible ? "at " : shell.atOrigin ? "first seen near " : "previously seen near ") + location(shell);
-    let advice = fixed
+    const flying = Boolean(flightTarget && ram[0x56e] && ram[0xd8]);
+    let advice = fixed || flying
       ? null
       : await advisor.suggest(
           live,
@@ -357,23 +363,42 @@ export async function openDirectedCourse(
           {motionPolicy,groundSpeedPauses,swimEntry});
     const byId = motor ? new Map(motor.byId) : verticalChoices(p);
     for (const move of sandEscapes(ram)) byId.set(move.id,move);
-    if (edge?.flight) {
-      const dir = edge.x >= pose.x ? 128 : 64;
-      const masks = flightReady
-        ? Array.from({ length: 8 }, () => [
-            dir | 2,
-            dir | 2,
-            dir | 2,
-            ...Array(5).fill(dir | 3),
-          ]).flat()
-        : Array(72).fill(dir | 2);
-      byId.set("flight", {
-        kind: "flight",
-        masks,
-        text: flightReady
-          ? "Flap toward the next platform."
-          : "Run to build flight speed.",
-      });
+    // A flight is several decisions long: back up, run the whole runway,
+    // take off under the opening, climb, then steer onto the landing. The
+    // target is kept while Mario is in the air, where the map has no footing
+    // to plan from. B stays held throughout, so a carried shell comes along.
+    // Backing up the runway puts Mario on another platform, where the next
+    // mapped connection is the walk back. The plan stays for a few decisions.
+    if (edge?.flight) flightTarget = {x: edge.x, y: edge.y, fromX: edge.fromX, turn: history.length};
+    else if (flightTarget && (history.length - flightTarget.turn > 6 || flightTarget.room !== undefined)) flightTarget = null;
+    const onRunway = Boolean(flightTarget && !ram[0xd8] && Math.abs(flightTarget.fromX - pose.x) < 260);
+    if (flightTarget && (edge?.flight || flying || onRunway)) {
+      if (flying) flightTarget.turn = history.length;
+      const t = flightTarget, dir = t.x >= t.fromX ? 128 : 64, back = dir === 128 ? 64 : 128;
+      const flap = (steer: number, cycles: number) =>
+        Array.from({length: Math.max(1, cycles)}, () => [steer | 2, steer | 2, steer | 2, ...Array(5).fill(steer | 3)]).flat();
+      const toTakeoff = Math.abs(t.fromX - pose.x), toward = t.fromX >= pose.x ? 128 : 64;
+      let masks: number[], text: string;
+      if (flying) {
+        // Straight up the opening, then over to the landing once above it.
+        const steer = pose.feet > t.y + 8 ? (toTakeoff > 10 ? toward : 0) : dir;
+        masks = flap(steer, 20);
+        text = pose.feet > t.y + 8 ? "Keep flapping up the opening." : "Steer onto the landing.";
+      } else {
+        const layer = state.graph.layers[suit === 0 ? 0 : 1], runway = footingPlatform(state.graph, layer, pose);
+        // The P meter needs about 192 px of running; the run can start up a slope.
+        const start = !runway ? pose.x : dir === 128
+          ? Math.max(runwayEnd(layer, runway, 1) + 10, t.fromX - 230) : Math.min(runwayEnd(layer, runway, -1) - 10, t.fromX + 230);
+        if (!flightReady && (dir === 128 ? pose.x > start + 16 : pose.x < start - 16)) {
+          masks = Array(Math.min(170, Math.ceil(Math.abs(pose.x - start) / 1.6) + 8)).fill(back | 2);
+          text = "Back up to the start of the runway.";
+        } else {
+          const run = Math.min(150, Math.ceil(toTakeoff / 2.3));
+          masks = [...Array(run).fill(toward | 2), ...flap(0, Math.floor((176 - run) / 8))];
+          text = "Run the runway and take off.";
+        }
+      }
+      byId.set("flight", {kind: "flight", masks, text});
     }
     if (advice)
       byId.set("route", {
@@ -623,7 +648,9 @@ export async function openDirectedCourse(
           (f?.card ? 10000 : 0) +
           (brokeGate ? 400 : pickup ? 340 : usefulShell ? 160 : 0) +
           // A power-up in reach is worth a detour of a few tiles.
-          (m.powerupGain ? 300 : 0) -
+          (m.powerupGain ? 300 : 0) +
+          // The flight plan is the way on whenever the map asks for one.
+          (m.kind === "flight" ? 800 : 0) -
           (wastedShell ? 220 : 0) +
           progress +
           (shell && !ledge ? 1.2 : 0.45) * toward -
@@ -635,6 +662,8 @@ export async function openDirectedCourse(
         }
       }
     }
+    if (flying && byId.has("flight") && considered.flight?.category !== "danger")
+      local = {id: "flight", end: considered.flight.end};
     let goal =
       (routed ? advice.screenGoal : null) ??
       boss?.objective ??

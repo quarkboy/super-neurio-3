@@ -2,7 +2,7 @@ import { stageTile } from "./stage-routes.ts";
 
 // Immutable cache format. Each edge is tagged for every form that can use it.
 // Suits with the same body size share the flood fill and motion samples.
-export const sectorVersion = 19;
+export const sectorVersion = 20;
 const AIR = 0,
   LEDGE = 1,
   SOLID = 2,
@@ -23,7 +23,7 @@ const ALL = 127,
   TALL = ALL ^ SMALL,
   TAIL = (1 << 3) | (1 << 5);
 const MAX_X = 352,
-  MAX_UP = 288,
+  MAX_UP = 320,
   MAX_DROP = 256;
 const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
 export type Point = { x: number; feet: number };
@@ -571,6 +571,29 @@ export function withSwitchRunning(d: SectorData): SectorData {
   return repairSectors(d, tiles, tiles.flatMap((tile, i) => (tile === d.tiles[i] ? [] : [i])));
 }
 
+// The same map with every grab block lifted out of the way, optionally
+// leaving one group of them where it is.
+export function withGrabsLifted(d: SectorData, except?: Set<number>): SectorData {
+  const changed: number[] = [];
+  const tiles = d.tiles.map((tile, i) => (tile === GRAB && !except?.has(i) ? (changed.push(i), AIR) : tile));
+  return repairSectors(d, tiles, changed);
+}
+
+// Grab blocks that touch, as sets of cell indices.
+export function grabGroups(d: SectorData) {
+  const seen = new Set<number>(), groups: Set<number>[] = [];
+  d.tiles.forEach((tile, i) => {
+    if (tile !== GRAB || seen.has(i)) return;
+    const group = new Set([i]), queue = [i];
+    seen.add(i);
+    for (const cell of queue)
+      for (const next of [cell - 1, cell + 1, cell - d.cols, cell + d.cols])
+        if (d.tiles[next] === GRAB && !seen.has(next)) { seen.add(next); group.add(next); queue.push(next); }
+    groups.push(group);
+  });
+  return groups;
+}
+
 // Hidden blocks side by side in one row, as sets of cell indices.
 export function hiddenRuns(d: SectorData) {
   const runs: Set<number>[] = [];
@@ -593,6 +616,31 @@ export function exitFooting(d: SectorData, exit: { name: string; x: number; y: n
     for (let r = row + 2; r <= row + 5; r++)
       if (!empty(at(d, col, r))) return { x: exit.x, feet: r * 16 };
   return { x: exit.x, feet: exit.y };
+}
+
+// A run-up can continue across platforms joined by a slope. The far end of
+// the run behind a takeoff heading in `heading` (1 right, -1 left).
+const slopeLinks = new WeakMap<Layer, Map<string, Set<string>>>();
+export function runwayEnd(layer: Layer, start: Platform, heading: 1 | -1) {
+  let links = slopeLinks.get(layer);
+  if (!links) {
+    links = new Map();
+    const join = (a: string, b: string) => (links!.get(a) ?? links!.set(a, new Set()).get(a)!).add(b);
+    for (const p of layer.platforms)
+      for (const e of layer.edges[p.id] ?? [])
+        if (e.action === "follow the slope") { join(p.id, e.to); join(e.to, p.id); }
+    slopeLinks.set(layer, links);
+  }
+  const byId = new Map(layer.platforms.map((p) => [p.id, p]));
+  const seen = new Set([start.id]);
+  let current = start;
+  for (;;) {
+    const next = [...(links.get(current.id) ?? [])].map((id) => byId.get(id)!)
+      .find((p) => p && !seen.has(p.id) && (heading > 0 ? p.right <= current.left + 16 : p.left >= current.right - 16));
+    if (!next) return heading > 0 ? current.left : current.right;
+    seen.add(next.id);
+    current = next;
+  }
 }
 
 // States retain the arrival X on a span. Crossing a long flat floor costs
@@ -650,11 +698,13 @@ export function sectorRoute(
         const runway = layer.platforms.find((p) => p.id === n.id)!;
         const length =
           e.x > e.fromX
-            ? e.fromX - runway.left
+            ? e.fromX - runwayEnd(layer, runway, 1)
             : e.x < e.fromX
-              ? runway.right - e.fromX
-              : Math.max(e.fromX - runway.left, runway.right - e.fromX);
-        if (length < 144) continue;
+              ? runwayEnd(layer, runway, -1) - e.fromX
+              : Math.max(e.fromX - runwayEnd(layer, runway, 1), runwayEnd(layer, runway, -1) - e.fromX);
+        // Measured on ice, the slowest footing: the P meter fills after
+        // 192 px of running from a standstill.
+        if (length < 192) continue;
       }
       const key = e.to + "@" + e.x;
       const g =

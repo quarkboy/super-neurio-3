@@ -23,6 +23,8 @@ import {
   hiddenRuns,
   withHiddenBumped,
   withSwitchRunning,
+  withGrabsLifted,
+  grabGroups,
   switchSwap,
   avoidCost,
   HIDDEN,
@@ -350,7 +352,9 @@ export class CourseSectorRoutes {
     }
     for (const q of best.layout.qblocks ?? []) {
       const t = stageTile(cart, q.x >> 4, q.y >> 4, best.layout.vertical);
+      // A room loaded afresh has its blocks back.
       if (t === undefined || t < 0x60 || t > 0x65) this.spentBlocks.add(best.id + "/" + q.x + "/" + q.y);
+      else this.spentBlocks.delete(best.id + "/" + q.x + "/" + q.y);
     }
     // Where the P-switch stands now: still in its brick, out and waiting, or spent.
     const sw = best.layout.pswitch;
@@ -392,6 +396,38 @@ export class CourseSectorRoutes {
     const to = withSwitchRunning(from);
     this.switchedGraphs.set(id, { from, to });
     return to;
+  }
+  private liftedGraphs = new Map<number, { from: SectorData; to: SectorData }>();
+  // The layout with its grab blocks out of the way.
+  private lifted(id: number) {
+    const from = this.active.get(id) ?? this.atlas.layouts[id].graph;
+    const cached = this.liftedGraphs.get(id);
+    if (cached?.from === from) return cached.to;
+    const to = withGrabsLifted(from);
+    this.liftedGraphs.set(id, { from, to });
+    return to;
+  }
+  // Grab blocks with the floor beside each to lift it from.
+  private grabTargets(live: (id: number) => SectorData) {
+    const targets = [];
+    for (const id of this.atlas.layouts.keys()) {
+      const graph = live(id);
+      graph.tiles.forEach((tile, i) => {
+        if (tile !== 4) return;
+        const col = i % graph.cols, row = Math.floor(i / graph.cols);
+        for (const side of [-1, 1])
+          for (let r = row; r <= row + 3; r++) {
+            const here = graph.tiles[r * graph.cols + col + side], below = graph.tiles[(r + 1) * graph.cols + col + side];
+            if (here > 0) break;
+            if (below > 0) {
+              targets.push({ id, name: "grab block", x: (col + side) * 16 + 8, feet: (r + 1) * 16,
+                block: { x: col * 16 + 8, y: row * 16 } });
+              break;
+            }
+          }
+      });
+    }
+    return targets;
   }
   private bumpedGraphs = new Map<number, { from: SectorData; to: SectorData }>();
   // The layout as it will be once its hidden blocks are solid.
@@ -440,10 +476,36 @@ export class CourseSectorRoutes {
     const better = suit === 0 ? [1, 3] : suit === 3 || suit === 5 ? [] : [3];
     const reachesSwitch = (form: number) => switches.length && withSwitches(suit).complete &&
       this.search(state, pose, form, held, memory, flightReady, avoid, entry, live, undefined, false, switches).extra;
+    // Grab blocks can stand on a runway. With them lifted a flight connection
+    // may exist that does not now.
+    const cleared = (as: number) =>
+      this.search(state, pose, as, held, memory, flightReady, avoid, entry, (id) => this.lifted(id)).complete;
     if (better.some((form) => this.search(state, pose, form, held, memory, flightReady, avoid, entry, live).complete ||
-        withSwitches(form).complete || reachesSwitch(form))) {
+        withSwitches(form).complete || reachesSwitch(form) || cleared(form))) {
       const pick = this.search(state, pose, suit, held, memory, flightReady, avoid, entry, live, undefined, false,
         this.powerTargets(live)).extra;
+      if (pick) return pick.first;
+    }
+    if (cleared(suit)) {
+      // Only the groups the route depends on: leave each in place in turn
+      // and see whether the way to the end survives without lifting it.
+      const key = this.atlas.layouts.map((_, id) => live(id).tiles.join("")).join("|") + "/" + suit;
+      if (this.neededGrabsKey !== key) {
+        this.neededGrabsKey = key;
+        this.neededGrabs = new Set();
+        for (const id of this.atlas.layouts.keys())
+          for (const group of grabGroups(live(id))) {
+            const without = withGrabsLifted(live(id), group);
+            if (!this.search(state, pose, suit, held, memory, flightReady, avoid, entry,
+                (other) => (other === id ? without : this.lifted(other))).complete)
+              for (const cell of group) this.neededGrabs.add(id + "/" + cell);
+          }
+      }
+      const targets = this.grabTargets(live).filter((t) => {
+        const graph = live(t.id);
+        return this.neededGrabs.has(t.id + "/" + ((t.block.y >> 4) * graph.cols + (t.block.x >> 4)));
+      });
+      const pick = this.search(state, pose, suit, held, memory, flightReady, avoid, entry, live, undefined, false, targets).extra;
       if (pick) return pick.first;
     }
     if (!hidden.length || !search((id) => this.bumped(id)).complete) return real.first;
@@ -499,6 +561,8 @@ export class CourseSectorRoutes {
     }
     return targets;
   }
+  private neededGrabsKey = "";
+  private neededGrabs = new Set<string>();
   private neededKey = "";
   private needed = new Set<string>();
   private search(

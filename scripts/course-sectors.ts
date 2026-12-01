@@ -605,7 +605,7 @@ export class CourseSectorRoutes {
     {
       const r = Buffer.from(p.ram, "base64");
       for (let i = 0; i < 8; i++)
-        if (r[0x661 + i] && r[0x671 + i] === 0x0c)
+        if (r[0x661 + i] && [0x0b, 0x0c, 0x0d, 0x19, 0x1e].includes(r[0x671 + i]))
           this.looseStar = { id: best.id, x: r[0x91 + i] + 256 * r[0x76 + i] + 8, y: r[0xa3 + i] + 256 * r.readInt8(0x88 + i) };
     }
     for (const q of best.layout.qblocks ?? []) {
@@ -735,6 +735,13 @@ export class CourseSectorRoutes {
     this.bumpedGraphs.set(id, { from, to });
     return to;
   }
+  // Whether the map as it stands has a whole way to the end for this form,
+  // with no block, switch or item still to be fetched.
+  finishes(state, pose: Point, suit: number, held: boolean, memory, flightReady = false) {
+    if (!state) return false;
+    const live = (id: number) => this.active.get(id) ?? this.atlas.layouts[id].graph;
+    return Boolean(this.search(state, pose, suit, held, memory, flightReady, [], undefined, live).complete);
+  }
   // Hidden blocks are footing only after Mario bumps them from below. When
   // the map has no way to the end as it stands, but would have one with the
   // blocks solid, the next thing to do is go and bump the nearest one.
@@ -849,6 +856,17 @@ export class CourseSectorRoutes {
       if (switches.length && withSwitches(suit, this.powerTargets(running, suit > 0)).extra) {
         const press = this.search(state, pose, suit, held, memory, flightReady, avoid, entry, live, undefined, false, switches).extra;
         if (press) return press.first;
+      }
+      // Nothing left to bump here, but this room's own block has been used
+      // and would be back if Mario left and returned: go out by the nearest
+      // exit. (The mushroom got away, or it takes two visits to get a tail.)
+      const usedHere = (this.atlas.layouts[state.id].qblocks ?? []).some((q) =>
+        !q.giant && this.spentBlocks.has(state.id + "/" + q.x + "/" + q.y) && !(suit > 0 && this.noTail.has(state.id + "/" + q.x + "/" + q.y)));
+      if (usedHere) {
+        const exits = (this.portals.get(state.id) ?? this.atlas.layouts[state.id].portals).filter((t) => t.usable)
+          .map((t) => ({ id: state.id, name: t.name, x: t.x, feet: t.y }));
+        const out = this.search(state, pose, suit, held, memory, flightReady, avoid, entry, live, undefined, false, exits).extra;
+        if (out) return out.first;
       }
     }
     if (cleared(suit)) {

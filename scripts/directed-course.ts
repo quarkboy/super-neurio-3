@@ -20,7 +20,7 @@ import {
 import { stageCombat } from "../service/stage-combat.ts";
 import { CLIMBING, stageDistances, stageTile } from "../service/stage-routes.ts";
 import { CourseSectorRoutes, liftUnder, gatePickupCheck, readSectors, reachableShell, shellGateKey } from "./course-sectors.ts";
-import { exitFooting, footingPlatform, runwayEnd, sectorRoute } from "../service/platform-sectors.ts";
+import { PERCH, exitFooting, footingPlatform, runwayEnd, sectorRoute } from "../service/platform-sectors.ts";
 import { StageRouteAdvisor, applyMasks, searchRoom } from "./search-stage.ts";
 import { CampaignWitness } from "./campaign-trial.ts";
 import { saveFork } from "./encounter-host.ts";
@@ -503,7 +503,9 @@ export async function openDirectedCourse(
     // either way, then a jump, and take the first that changes the block.
     // Mario often arrives with some speed left, and a jump on the move
     // carries him out from under it.
-    if (resource?.kind === "vine" && fixed?.block && !ram[0xd8] && Math.abs(pose.x - resource.x) <= 130 && pose.feet > resource.y) {
+    // Not for a grab block: that is lifted from beside it, not bumped.
+    if (resource?.kind === "vine" && fixed?.block && fixed.name !== "grab block" && !ram[0xd8] &&
+        Math.abs(pose.x - resource.x) <= 130 && pose.feet > resource.y) {
       // The block itself, and anything between it and Mario's head: bricks
       // packed under a switch brick are broken on the way to it.
       const at = (cart: Buffer) => Array.from({ length: Math.max(1, Math.min(8, (pose.feet >> 4) - (resource.y >> 4) - 1)) },
@@ -556,7 +558,9 @@ export async function openDirectedCourse(
       };
       let hit = -1;
       for (const [i, f] of bumps.entries()) {
-        if (!f.rng?.survived || !(at(Buffer.from(f.cart, "base64")) !== now || items(Buffer.from(f.ram, "base64")) > items(ram))) continue;
+        // Same room only: walking into a pipe changes every tile at once.
+        if (!f.rng?.survived || roomKey(f) !== key || Buffer.from(f.ram, "base64")[0x571]) continue;
+        if (!(at(Buffer.from(f.cart, "base64")) !== now || items(Buffer.from(f.ram, "base64")) > items(ram))) continue;
         if (hit < 0 || rank(f) < rank(bumps[hit])) hit = i;
       }
       if (hit >= 0)
@@ -592,7 +596,10 @@ export async function openDirectedCourse(
       const t = flightTarget, dir = t.x >= t.fromX ? 128 : 64, back = dir === 128 ? 64 : 128;
       // Flying up to a pipe mouth that hangs in the air, Up is held so that
       // Mario goes straight in, and he lines up with it more closely.
-      const intoPipe = Boolean(fixed?.name.endsWith("pipe") && Math.abs(fixed.x - t.x) <= 24 && fixed.y < t.y);
+      // Only where the flight ends at a perch: a flight up a shaft to a
+      // ledge beside a pipe lands first and is steered the ordinary way.
+      const intoPipe = Boolean(fixed?.name.endsWith("pipe") && Math.abs(fixed.x - t.x) <= 24 && fixed.y < t.y &&
+        state.graph.tiles[(t.y >> 4) * state.graph.cols + (t.x >> 4)] === PERCH);
       const flap = (steer: number, cycles: number) =>
         Array.from({length: Math.max(1, cycles)}, () => [steer | 2, steer | 2, steer | 2, ...Array(5).fill(steer | 3)]).flat()
           .map((mask) => (intoPipe ? mask | 16 : mask));
@@ -736,6 +743,13 @@ export async function openDirectedCourse(
     // A move that runs until landing is played for exactly as long as its forecast took.
     for (const [i, [, m]] of entries.entries())
       if (m.land && forecasts[i]?.frames) m.masks = m.masks.slice(0, forecasts[i].frames);
+    // A course whose way on only small Mario fits: with a power-up loose on
+    // the screen, a move that picks it up ends the run as surely as a fall.
+    // Asked only when the map has a route now and an item is in sight.
+    const itemInSight = [0, 1, 2, 3, 4, 5, 6, 7].some((i) => ram[0x661 + i] && [0x0b, 0x0c, 0x0d, 0x19, 0x1e].includes(ram[0x671 + i]));
+    const smallOnly = Boolean(suit === 0 && fixed && itemInSight && sectors && state && !state.graph.munchers &&
+      sectors.finishes(state, pose, 0, held, seen.entrances, flightReady) &&
+      !sectors.finishes(state, pose, 1, held, seen.entrances, flightReady));
     const traps = [];
     for (const [i,[,move]] of entries.entries()) {
       const f = forecasts[i];
@@ -749,6 +763,7 @@ export async function openDirectedCourse(
       const brief = room.verticalRows && !f.neutral_damage && (f.neutral_death ?? 0) >= 30 &&
         f.rng.survived === f.rng.samples && !f.rng.damaged;
       if (trappedHandoff(f) && !brief) move.strandedLanding = true;
+      if (smallOnly && Buffer.from(f.ram, "base64")[0xed] > 0) move.strandedLanding = true;
       if (move.strandedLanding && f.rng.survived) traps.push(move);
     }
     const targetX = resource?.x ?? advice?.target?.x ?? fixed?.x ?? room.goal?.x ?? pose.x;

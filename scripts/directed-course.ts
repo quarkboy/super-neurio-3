@@ -503,7 +503,7 @@ export async function openDirectedCourse(
     // either way, then a jump, and take the first that changes the block.
     // Mario often arrives with some speed left, and a jump on the move
     // carries him out from under it.
-    if (resource?.kind === "vine" && fixed?.block && !ram[0xd8] && Math.abs(pose.x - resource.x) <= 40 && pose.feet > resource.y) {
+    if (resource?.kind === "vine" && fixed?.block && !ram[0xd8] && Math.abs(pose.x - resource.x) <= 130 && pose.feet > resource.y) {
       // The block itself, and anything between it and Mario's head: bricks
       // packed under a switch brick are broken on the way to it.
       const at = (cart: Buffer) => Array.from({ length: Math.max(1, Math.min(8, (pose.feet >> 4) - (resource.y >> 4) - 1)) },
@@ -513,11 +513,24 @@ export async function openDirectedCourse(
         for (const step of [0, 2, 4, 6, 8, 10, 14])
           for (const dir of step ? [128, 64] : [0])
             tries.push([...Array(settle).fill(0), ...Array(step).fill(dir), ...Array(step ? 8 : 0).fill(0), ...Array(14).fill(1), ...Array(70).fill(0)]);
+      // From further off: keep going for so many frames, then jump and
+      // steer back. Which side of the block Mario meets decides which way
+      // what comes out of it goes, so the moment of the jump matters.
+      {
+        const toward = resource.x >= pose.x ? 128 : 64, away = toward === 128 ? 64 : 128;
+        for (let run = 2; run <= 44; run += 3)
+          for (const hold of [toward | 2, toward])
+            tries.push([...Array(run).fill(hold), ...Array(14).fill(1), ...Array(16).fill(away), ...Array(50).fill(0)]);
+      }
       // Arriving at a run: jump at once and steer back, so as to come down
       // by the block and not a hundred pixels past it.
-      for (const back of [64, 128])
+      for (const back of [64, 128]) {
         for (const wait of [0, 3, 6])
           tries.push([...Array(wait).fill(0), ...Array(14).fill(back | 1), ...Array(24).fill(back), ...Array(50).fill(0)]);
+        // Or brake first, to meet the block slower and nearer its near side.
+        for (const brake of [4, 8, 12, 18])
+          tries.push([...Array(brake).fill(back), ...Array(14).fill(1), ...Array(16).fill(back), ...Array(50).fill(0)]);
+      }
       const { forecasts: bumps = [] } = await live.next({ op: "probe_course", summarize_rng: true,
         moves: tries.map((masks) => ({ masks, jump: false, skip_onward: true, rng_samples: 1 })) })
         .catch((error) => (console.error("bump probe failed: " + error), { forecasts: [] }));
@@ -535,8 +548,11 @@ export async function openDirectedCourse(
         return i === undefined ? null : r[0x91 + i] + 256 * r[0x76 + i] + 8;
       };
       const rank = (f) => {
-        const star = state.graph.munchers ? starX(f) : null;
-        return Math.abs(position(f).x - resource.x) + (star !== null && star < resource.x - 2 ? 500 : 0);
+        if (!state.graph.munchers) return Math.abs(position(f).x - resource.x);
+        // A star no longer there has been left behind off the screen,
+        // which is worse than one heading the wrong way.
+        const star = starX(f);
+        return Math.abs(position(f).x - resource.x) + (star === null ? 800 : star < resource.x - 2 ? 500 : 0);
       };
       let hit = -1;
       for (const [i, f] of bumps.entries()) {

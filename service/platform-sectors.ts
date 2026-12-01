@@ -2,7 +2,7 @@ import { stageTile } from "./stage-routes.ts";
 
 // Immutable cache format. Each edge is tagged for every form that can use it.
 // Suits with the same body size share the flood fill and motion samples.
-export const sectorVersion = 17;
+export const sectorVersion = 18;
 const AIR = 0,
   LEDGE = 1,
   SOLID = 2,
@@ -15,7 +15,9 @@ const RISE = 5,
 // It is below SOLID so every "is this open" comparison treats it as air.
 export const HIDDEN = -1;
 const hiddenTiles = [0x44, 0x45, 0x46];
-const empty = (tile: number) => tile === AIR || tile === HIDDEN;
+// A coin is air until a P-switch runs; then coins are bricks and bricks are coins.
+export const COIN = -2;
+const empty = (tile: number) => tile === AIR || tile === HIDDEN || tile === COIN;
 const ALL = 127,
   SMALL = 1,
   TALL = ALL ^ SMALL,
@@ -77,6 +79,8 @@ export function tileMaterials(
             ? FALL
             : hiddenTiles.includes(t)
               ? HIDDEN
+            : t === 0x40
+              ? COIN
             : t === 0x67
               ? BRICK
               : t === 0x32
@@ -556,6 +560,15 @@ export function withHiddenBumped(d: SectorData, except?: Set<number>): SectorDat
   const changed: number[] = [];
   const tiles = d.tiles.map((tile, i) => (tile === HIDDEN && !except?.has(i) ? (changed.push(i), SOLID) : tile));
   return repairSectors(d, tiles, changed);
+}
+
+// The swap a running P-switch makes, on a list of materials.
+export const switchSwap = (tiles: number[]) => tiles.map((tile) => (tile === BRICK ? AIR : tile === COIN ? SOLID : tile));
+
+// The same map while a P-switch runs.
+export function withSwitchRunning(d: SectorData): SectorData {
+  const tiles = switchSwap(d.tiles);
+  return repairSectors(d, tiles, tiles.flatMap((tile, i) => (tile === d.tiles[i] ? [] : [i])));
 }
 
 // Hidden blocks side by side in one row, as sets of cell indices.

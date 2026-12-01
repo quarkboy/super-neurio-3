@@ -22,6 +22,8 @@ import {
   hiddenBlocks,
   hiddenRuns,
   withHiddenBumped,
+  withSwitchRunning,
+  switchSwap,
   avoidCost,
   HIDDEN,
   sectorVersion,
@@ -311,13 +313,16 @@ export class CourseSectorRoutes {
     for (const { layout, id } of matching) {
       const base = layout.graph,
         graph = this.active.get(id) ?? base;
-      const tiles = tileMaterials(
+      let tiles = tileMaterials(
         cart,
         base.cols,
         base.rows,
         layout.vertical,
         Number(key.split("/")[0]),
       );
+      // The game does not rewrite the map while a P-switch runs; it reads
+      // bricks as coins and coins as bricks until the timer ends.
+      if (Buffer.from(p.ram, "base64")[0x567]) tiles = switchSwap(tiles);
       const changed = [];
       for (let i = 0; i < tiles.length; i++)
         if (graph.tiles[i] !== tiles[i]) changed.push(i);
@@ -355,6 +360,16 @@ export class CourseSectorRoutes {
       edits: best.changed.length,
     };
   }
+  private switchedGraphs = new Map<number, { from: SectorData; to: SectorData }>();
+  // The layout as it is while its P-switch runs.
+  private switched(id: number) {
+    const from = this.active.get(id) ?? this.atlas.layouts[id].graph;
+    const cached = this.switchedGraphs.get(id);
+    if (cached?.from === from) return cached.to;
+    const to = withSwitchRunning(from);
+    this.switchedGraphs.set(id, { from, to });
+    return to;
+  }
   private bumpedGraphs = new Map<number, { from: SectorData; to: SectorData }>();
   // The layout as it will be once its hidden blocks are solid.
   private bumped(id: number) {
@@ -369,8 +384,12 @@ export class CourseSectorRoutes {
   // the map has no way to the end as it stands, but would have one with the
   // blocks solid, the next thing to do is go and bump the nearest one.
   route(state, pose: Point, suit: number, held: boolean, memory, flightReady = false,
-      avoid: { room: string; action: string; x: number; y: number }[] = [], entry?: Point) {
+      avoid: { room: string; action: string; x: number; y: number }[] = [], entry?: Point,
+      // Whether a shell is in hand or a carrier has been seen in this room. A
+      // wall that needs one is no way through otherwise.
+      shellKnown = true) {
     if (!state) return null;
+    this.shellKnown = shellKnown;
     const live = (id: number) => this.active.get(id) ?? this.atlas.layouts[id].graph;
     const search = (graphOf: (id: number) => SectorData, wanted?: Set<string>) =>
       this.search(state, pose, suit, held, memory, flightReady, avoid, entry, graphOf, wanted);
@@ -381,7 +400,8 @@ export class CourseSectorRoutes {
     // only with them open, go and release the switch, then stand on it.
     // Each layout's switch opens only that layout's doors.
     for (const sw of this.switchTargets(state.id, live)) {
-      if (!this.search(state, pose, suit, held, memory, flightReady, avoid, entry, live, undefined, sw.id).complete) continue;
+      const running = (id: number) => (id === sw.id ? this.switched(id) : live(id));
+      if (!this.search(state, pose, suit, held, memory, flightReady, avoid, entry, running, undefined, sw.id).complete) continue;
       const pick = this.search(state, pose, suit, held, memory, flightReady, avoid, entry, live, undefined, undefined, sw).extra;
       if (pick) return pick.first;
     }
@@ -401,6 +421,7 @@ export class CourseSectorRoutes {
     }
     return search(live, this.needed).bump?.first ?? real.first;
   }
+  private shellKnown = true;
   private switches = new Map<number, "brick" | "out" | "spent">();
   // The next thing to do about a P-switch in any layout, nearest state first:
   // bump its brick from below, or stand on the switch once it is out.
@@ -479,7 +500,10 @@ export class CourseSectorRoutes {
           suit,
           held,
           n.first === null && flightReady,
-          stalled.length ? { avoid: (e) => stalled.some((a) => Math.abs(a.x - e.x) <= 40 && Math.abs(a.y - e.y) <= 48) } : undefined,
+          {
+            allowShellAcquisition: n.id !== state.id || this.shellKnown,
+            ...(stalled.length && { avoid: (e) => stalled.some((a) => Math.abs(a.x - e.x) <= 40 && Math.abs(a.y - e.y) <= 48) }),
+          },
         );
         if (!path) return null;
         if (!path.first && avoid.some((a) => a.room === layout.key && a.action === "reach" && a.x === x && a.y === y))

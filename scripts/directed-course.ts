@@ -211,7 +211,8 @@ export async function openDirectedCourse(
       !ram[CLIMBING] &&
       !inCourseAnimation(p)
         ? sectors.route(state, pose, suit, held, seen.entrances, flightReady, avoiding,
-            stage.category === "transit" && key === entryRoom ? entryPoint : undefined)
+            stage.category === "transit" && key === entryRoom ? entryPoint : undefined,
+            held || seen.shellSources(key, pose).length > 0)
         : null;
     // With no connection left to cross, the map says the exit itself is in
     // reach from here. That can be just as wrong, so it is watched the same way.

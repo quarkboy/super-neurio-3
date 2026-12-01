@@ -282,6 +282,16 @@ export class CourseSectorRoutes {
     // change under Mario before he has actually reached the new platform.
     if (ram[0xd8] && previous?.x >= pose.camera && previous.left <= pose.x + 256)
       return previous;
+    // Riding a lift, Mario stands on no tile. The map's nearest platform is
+    // then where he is headed, not where he is: aim for it before anything
+    // beyond it, or a drop back to the floor reads as progress.
+    const under = graph.tiles[Math.floor(pose.feet / 16) * graph.cols + Math.floor(pose.x / 16)];
+    if (!ram[0xd8] && !(under > 0)) {
+      const next = footingPlatform(graph, layer, pose);
+      if (next && Math.abs(next.top - pose.feet) > 4 && next.right > pose.x - 8 && next.left >= pose.camera)
+        return {x: Math.max(next.left + 8, Math.min(next.right - 8, pose.x)), y: next.top,
+          left: next.left, right: next.right, label: "platform"};
+    }
     const held = ram.subarray(0x661,0x666).includes(4);
     const route = this.route(state,pose,suit,held,seen.entrances,!!(ram[0x56e] || ram[0x3dd] === 127));
     const edge = route?.path.first;

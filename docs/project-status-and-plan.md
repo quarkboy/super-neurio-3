@@ -96,16 +96,16 @@ A full rerun of all eight worlds at X = 90% with every fix below, ten lives and 
 | 7-5 | Shuttled between pipes near x = 800 | The map read hidden coin blocks as open air, allowed low hops and walk-offs to travel as far as a full jump, and the motor could not lift grab blocks. Both time-ups came from repeating the same dead ends. | Clears (life 1, 302 decisions, 19,198 of about 22,600 frames on the clock) |
 | 7-9 | Cleared once in 657 decisions, then not in 700 | The platform map was missing three links of the girder maze, so the explorer had to find them physically. | Clears (life 2, 573 decisions). Life 1 runs out its clock near the start. |
 | 8-fort-1 | Used one door about 330 times | The map had one layout and no door links, no goal, no P-switch doors, and nothing sent Mario for a power-up. Small Mario cannot pass the brick walls that split both layouts. | Clears (life 1, 310 decisions) |
+| 6-2 | Lost all ten lives at (652, 352) | While Mario rode a cloud lift, the scroll target was taken from the wall top beside him as if he already stood on it, so hopping onto that wall read as moving away and dropping to the floor read as progress. | Clears (life 4, 220 decisions) |
 | 5-tower-up | Stuck in a pipe loop | Went back down the arrival pipe instead of searching for the unused exit, then had no way to use the vine in the sky room. | Clears (life 1) |
 
 ### Still open
 
-Eight courses do not clear. 7-2, 5-tower-up, 7-5, 7-9 and 8-fort-1 were fixed after the rerun above.
+Seven courses do not clear. 7-2, 5-tower-up, 7-5, 7-9, 8-fort-1 and 6-2 were fixed after the rerun above. 6-2 and 6-5 are optional for finishing World 6.
 
 | Stage | What happens | What it appears to need |
 |---|---|---|
-| 6-2 | Autoscroll with cloud lifts. Dies at a column near x = 650 and again near x = 1100–1180. | Riding lifts. The static platform map has no route because lifts bridge the gaps. Three attempts at this broke both airships and were removed. |
-| 6-5 | Loops between the pipes at x ≈ 496 and x ≈ 1680. | Not examined; this stage is known for needing flight. |
+| 6-5 | Cycles through the pipes and the backtrack; one life runs out its clock, others die to enemies. Optional for World 6. | Flight while carrying a shell. Pipe C ends at a ? block with a leaf and a pipe back. The floor there is blocked only by grab blocks, which must be lifted to make a runway. A green Koopa sits under a shaft in the ceiling; Mario has to fly up the shaft holding its shell to reach the pipe to the exit. The map has flight and shell connections separately, and nothing yet plans clearing a runway. |
 | 7-1, 7-6 | Vertical rooms; 7-6 has screen wrap. | Not examined. |
 | 7-4 | Dies out in its second, underwater room. | Not examined. |
 | 7-7 | Loops near x = 1850. | Not examined; this stage is known for needing a star run. |
@@ -141,6 +141,7 @@ Eight courses do not clear. 7-2, 5-tower-up, 7-5, 7-9 and 8-fort-1 were fixed af
 - **Power-ups when a bigger form opens the way.** When there is no route as Mario is, but big or raccoon Mario would have one, or could reach a switch the route needs, the route sends him under the nearest unhit ? block he can reach. Every visible ? block is treated alike; what is inside is not used, and bricks with hidden items are not targets. A move that collects a visible power-up scores higher while following the map.
 - **Several switches.** The switch hypothesis asks whether the way to the end exists with every P-switch running, then goes for whichever switch can be reached. 8-fort-1 needs two.
 - **What a layout taught about shells is kept.** A layout visited with no shell carrier in sight stays shell-less in the plan after Mario leaves it. Before, the plan assumed a shell on the other side of every door and shuttled through it.
+- **Scroll target while riding a lift.** On a lift Mario stands on no tile, and the map’s nearest platform is where he is headed, not where he is. The scroll target is now that platform until he is on it.
 - **Dying on a mapped connection** makes it expensive for the next 300 decisions, so the next life goes another way if the map has one.
 - **Giant Land exit pipe.** The sideways exit in World 4 uses its own tiles and is now recognized. [Portals](../service/course-motor.ts)
 - **Autoscroll.** Three changes: heading for a drop-off edge counts as lining up the takeoff while Mario stands directly above the lower deck; a “back up, then take a running jump” move exists for ledges higher than a standing jump; and when the quick menu’s best suggestion only holds position, the full planner is used if it can offer a rehearsed route through the scrolling room. [Scroll goals](../scripts/course-goals.ts) · [Quick menu](../scripts/course-decision-menu.ts) · [Verified planner](../scripts/verified-course.ts)

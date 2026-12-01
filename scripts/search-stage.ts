@@ -101,7 +101,8 @@ function actions(s, target: StageTarget, enhanced: boolean) {
   }
   if (target.kind === "vine") {
     const dx = target.x - s.x, dir = dx >= 0 ? 128 : 64;
-    for (const walk of [Math.round(Math.abs(dx) / 1.5), Math.round(Math.abs(dx) / 2.2)])
+    // Only from close by: a probe move is at most 180 frames.
+    if (Math.abs(dx) <= 160) for (const walk of [Math.round(Math.abs(dx) / 1.5), Math.round(Math.abs(dx) / 2.2)])
       add("bump the brick", [...hold(dir, walk), ...hold(0, 6), ...hold(1, 24), ...hold(0, 20)]);
   }
   if (enhanced && s.inWater) {

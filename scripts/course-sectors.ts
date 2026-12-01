@@ -30,6 +30,10 @@ import {
   HIDDEN,
   SPRING,
   isRide,
+  PERCH,
+  withPerches,
+  withStarRunning,
+  MUNCHER_TILE,
   type Lift,
   sectorVersion,
   tileMaterials,
@@ -115,7 +119,8 @@ type Layout = {
   // The brick that holds a P-switch; the switch comes out on top of it.
   pswitch?: { x: number; y: number };
   // Visible ? blocks. What is inside one is not recorded.
-  qblocks?: { x: number; y: number }[];
+  // A giant ? block is an object, two tiles wide, with no tile to watch.
+  qblocks?: { x: number; y: number; giant?: boolean }[];
   // Where the level places enemies that leave a shell.
   carriers?: Point[];
 };
@@ -172,8 +177,11 @@ export async function prepareSectors(
     for (let col = 0; col < cols; col++)
       for (let row = 0; row < rows; row++) {
         const t = stageTile(cart, col, row, vertical);
-        if (t !== undefined && t >= 0x60 && t <= 0x65) qblocks.push({ x: col * 16 + 8, y: row * 16 });
+        // 0x63 is the ? block that holds a single coin.
+        if (t !== undefined && t >= 0x60 && t <= 0x65 && t !== 0x63) qblocks.push({ x: col * 16 + 8, y: row * 16 });
       }
+    for (let i = 0x1b41; i + 2 < 0x1bd0 && cart[i] !== 255; i += 3)
+      if (cart[i] === 0x98 || cart[i] === 0x9a) qblocks.push({ x: cart[i + 1] * 16 + 16, y: (cart[i + 2] & 31) * 16, giant: true });
     const carriers: Point[] = [];
     for (let i = 0x1b41; i + 2 < 0x1bd0 && cart[i] !== 255; i += 3)
       if ([0x6c, 0x6d, 0x70].includes(cart[i])) carriers.push({ x: cart[i + 1] * 16 + 8, feet: (cart[i + 2] & 31) * 16 + 16 });
@@ -221,7 +229,8 @@ export async function prepareSectors(
       key: room.key,
       selector: selector(cart),
       vertical,
-      graph: buildSectors(cols, rows, tiles, vertical, directionalLifts(cart, cols, rows, vertical)),
+      graph: withMunchers(buildSectors(cols, rows, vertical ? tiles : withPerches(tiles, cols, rows, portals), vertical, directionalLifts(cart, cols, rows, vertical)),
+        muncherCells(cart, cols, rows, vertical, r[0x70a])),
       portals,
       ...(card ? { card: { x: card.x, feet: card.y } } : {}),
       ...(boss ? { boss: { x: boss.x, feet: boss.y + 8 } } : {}),
@@ -275,6 +284,16 @@ export async function prepareSectors(
   }
   return data;
 }
+
+// Muncher cells of a room, from its tiles.
+function muncherCells(cart: Buffer, cols: number, rows: number, vertical: boolean, tileset: number) {
+  const cells: number[] = [];
+  if (tileset !== 4) return cells;
+  for (let row = 0; row < rows; row++)
+    for (let col = 0; col < cols; col++) if (stageTile(cart, col, row, vertical) === MUNCHER_TILE) cells.push(row * cols + col);
+  return cells;
+}
+const withMunchers = (graph: SectorData, cells: number[]) => (cells.length ? { ...graph, munchers: cells } : graph);
 
 // The directional lift Mario is standing on, from the live object list.
 export function liftUnder(ram: Buffer, pose: { x: number; feet: number }): "any" | "fixed" | null {
@@ -406,7 +425,7 @@ function pairVerticalPipes(cart: Buffer, cols: number, rows: number, portals: Po
 function settle(graph: SectorData, point: Point): Point {
   const col = Math.floor(point.x / 16);
   for (let row = Math.floor(point.feet / 16); row < graph.rows; row++)
-    if (graph.tiles[row * graph.cols + col] > 0 && !isRide(graph.tiles[row * graph.cols + col])) return { x: point.x, feet: row * 16 };
+    if (graph.tiles[row * graph.cols + col] >= 1) return { x: point.x, feet: row * 16 };
   return point;
 }
 
@@ -517,7 +536,8 @@ export class CourseSectorRoutes {
       if (vertical) pairVerticalPipes(cart, cols, rows, mapped, this.atlas.layouts.length, tiles);
       this.atlas.layouts.push({
         key, selector: selector(cart), vertical,
-        graph: buildSectors(cols, rows, tiles, vertical, directionalLifts(cart, cols, rows, vertical)),
+        graph: withMunchers(buildSectors(cols, rows, vertical ? tiles : withPerches(tiles, cols, rows, mapped), vertical, directionalLifts(cart, cols, rows, vertical)),
+          muncherCells(cart, cols, rows, vertical, Number(key.split("/")[0]))),
         portals: mapped,
         ...(card ? { card: { x: card.x, feet: card.y } } : {}),
         ...(boss ? { boss: { x: boss.x, feet: boss.y + 8 } } : {}),
@@ -558,23 +578,55 @@ export class CourseSectorRoutes {
       // The game does not rewrite the map while a P-switch runs; it reads
       // bricks as coins and coins as bricks until the timer ends.
       if (Buffer.from(p.ram, "base64")[0x567]) tiles = switchSwap(tiles);
+      // With a Starman running, Munchers are floor.
+      if (Buffer.from(p.ram, "base64")[0x553] > 6) for (const i of graph.munchers ?? []) tiles[i] = 2;
       // A note block is drawn as a sprite while it dips under Mario; it is still there.
       for (let i = 0; i < tiles.length; i++)
-        if (graph.tiles[i] === SPRING || (isRide(graph.tiles[i]) && tiles[i] === 0)) tiles[i] = graph.tiles[i];
+        if (graph.tiles[i] === SPRING || ((isRide(graph.tiles[i]) || graph.tiles[i] === PERCH) && tiles[i] === 0)) tiles[i] = graph.tiles[i];
       const changed = [];
       for (let i = 0; i < tiles.length; i++)
         if (graph.tiles[i] !== tiles[i]) changed.push(i);
       if (!best || changed.length < best.changed.length)
         best = { id, layout, graph, tiles, changed };
     }
-    for (const q of best.layout.qblocks ?? []) {
-      const t = stageTile(cart, q.x >> 4, q.y >> 4, best.layout.vertical);
-      // A room loaded afresh has its blocks back.
-      if (t === undefined || t < 0x60 || t > 0x65) this.spentBlocks.add(best.id + "/" + q.x + "/" + q.y);
-      else this.spentBlocks.delete(best.id + "/" + q.x + "/" + q.y);
+    // How long the Starman has left (its timer falls by one every two
+    // frames), and where the room's unhit Starman blocks are.
+    this.starFrames = 2 * Buffer.from(p.ram, "base64")[0x553];
+    const stars = [];
+    if (best.graph.munchers)
+      for (let row = 0; row < best.graph.rows; row++)
+        for (let col = 0; col < best.graph.cols; col++)
+          if (stageTile(cart, col, row, best.layout.vertical) === 0x62) stars.push({ x: col * 16 + 8, y: row * 16 });
+    this.starBlocks.set(best.id, stars);
+    // A Starman that has come out of its block and not been caught yet. It
+    // rises for about 50 frames, then bounces off to the right at 1 px a frame.
+    // The same object carries whatever a giant ? block gives.
+    this.looseStar = null;
+    {
+      const r = Buffer.from(p.ram, "base64");
+      for (let i = 0; i < 8; i++)
+        if (r[0x661 + i] && r[0x671 + i] === 0x0c)
+          this.looseStar = { id: best.id, x: r[0x91 + i] + 256 * r[0x76 + i] + 8, y: r[0xa3 + i] + 256 * r.readInt8(0x88 + i) };
     }
+    for (const q of best.layout.qblocks ?? []) {
+      if (q.giant) continue;
+      const t = stageTile(cart, q.x >> 4, q.y >> 4, best.layout.vertical);
+      const key = best.id + "/" + q.x + "/" + q.y;
+      // A room loaded afresh has its blocks back.
+      if (t === undefined || t < 0x60 || t > 0x65) {
+        // Hit as big Mario and still no tail: it does not hold one.
+        if (!this.spentBlocks.has(key) && this.suitSeen >= 1) this.noTail.add(key);
+        this.spentBlocks.add(key);
+      } else this.spentBlocks.delete(key);
+    }
+    this.suitSeen = Buffer.from(p.ram, "base64")[0xed];
     // Coming back into a room finds its shell carrier there again.
-    if (best.id !== this.lastLayout) this.carrierGone.delete(best.id);
+    if (best.id !== this.lastLayout) {
+      this.carrierGone.delete(best.id);
+      // The room just left reloads when Mario comes back, blocks and all: a
+      // block that gave small Mario a mushroom gives big Mario the next thing.
+      for (const key of [...this.spentBlocks]) if (key.startsWith(this.lastLayout + "/")) this.spentBlocks.delete(key);
+    }
     this.lastLayout = best.id;
     // Where the P-switch stands now: still in its brick, out and waiting, or spent.
     const sw = best.layout.pswitch;
@@ -649,6 +701,30 @@ export class CourseSectorRoutes {
     }
     return targets;
   }
+  private starFrames = 0;
+  private looseStar: { id: number; x: number; y: number } | null = null;
+  private starBlocks = new Map<number, { x: number; y: number }[]>();
+  private starryGraphs = new Map<number, { from: SectorData; to: SectorData }>();
+  // The layout as it is while a Starman runs.
+  private starry(id: number) {
+    const from = this.active.get(id) ?? this.atlas.layouts[id].graph;
+    const cached = this.starryGraphs.get(id);
+    if (cached?.from === from) return cached.to;
+    const to = withStarRunning(from);
+    this.starryGraphs.set(id, { from, to });
+    return to;
+  }
+  // Unhit Starman blocks of the current room with the spot under each.
+  private starTargets(current: number, live: (id: number) => SectorData) {
+    const graph = live(current), targets = [];
+    for (const block of this.starBlocks.get(current) ?? [])
+      for (let row = (block.y >> 4) + 1; row <= (block.y >> 4) + 5; row++)
+        if (graph.tiles[row * graph.cols + (block.x >> 4)] >= 1) {
+          targets.push({ id: current, name: "Starman block", x: block.x, feet: row * 16, block });
+          break;
+        }
+    return targets;
+  }
   private bumpedGraphs = new Map<number, { from: SectorData; to: SectorData }>();
   // The layout as it will be once its hidden blocks are solid.
   private bumped(id: number) {
@@ -691,6 +767,41 @@ export class CourseSectorRoutes {
         return real.elsewhere;
       }
     }
+    // A field of Munchers is crossed on Starmen, one block to the next. With
+    // one running and not enough of it left to reach the end, head for the
+    // next block; with none running and no other way, for the nearest block
+    // that can be reached. (About 2.2 px a frame at a run.)
+    // A Starman on the loose is caught before anything else: Mario runs
+    // faster than it bounces, so going on means leaving it behind. Aim a
+    // little ahead of it, on the floor it is travelling over.
+    // On a Muncher course always; elsewhere when the map has no way to the
+    // end as Mario is, and what is in the item may be what he lacks.
+    if (this.looseStar?.id === state.id && (!real.complete || live(state.id).munchers)) {
+      const graph = live(state.id), x = this.looseStar.x + 32, col = x >> 4;
+      for (let row = Math.max(1, this.looseStar.y >> 4); row < graph.rows; row++)
+        if (graph.tiles[row * graph.cols + col] >= 1) {
+          const pick = this.search(state, pose, suit, held, memory, flightReady, avoid, entry, live, undefined, false,
+            [{ id: state.id, name: "Starman", x, feet: row * 16 }]).extra;
+          if (pick) return pick.first;
+          break;
+        }
+    }
+    const stars = this.starTargets(state.id, live);
+    if (stars.length) {
+      const toBlock = (blocks: typeof stars) =>
+        this.search(state, pose, suit, held, memory, flightReady, avoid, entry, live, undefined, false, blocks).extra;
+      // The way on can be an exit not yet used rather than a known way to the end.
+      const need = real.complete?.cost ?? real.first?.path?.cost ?? Infinity;
+      if (this.starFrames > 12) {
+        const ahead = stars.filter((t) => t.x > pose.x - 96);
+        const pick = ahead.length && need > this.starFrames * 2.2 ? toBlock(ahead) : null;
+        if (pick) return pick.first;
+      } else if (!real.complete && !real.first) {
+        const starred = search((id) => this.starry(id));
+        const pick = starred.complete || starred.first ? toBlock(stars) : null;
+        if (pick) return pick.first;
+      }
+    }
     if (real.complete) return real.first;
     const hidden = this.atlas.layouts.map((_, id) => id).filter((id) => live(id).tiles.includes(HIDDEN));
     // The same idea for doors and brick walls behind P-switches. A course can
@@ -698,9 +809,21 @@ export class CourseSectorRoutes {
     // exists with every switch running; then go and release whichever switch
     // can be reached, and stand on it.
     const running = (id: number) => (this.atlas.layouts[id].pswitch ? this.switched(id) : live(id));
-    const withSwitches = (as: number, targets?) =>
-      this.search(state, pose, as, held, memory, flightReady, avoid, entry, running, undefined, true, targets);
-    const switches = this.switchTargets(state.id, live);
+    // Judged from where Mario stands now and from on top of each switch:
+    // the bricks under his feet may be among those the switch takes away,
+    // while the switch block itself stays.
+    const withSwitches = (as: number, targets?) => {
+      const here = this.search(state, pose, as, held, memory, flightReady, avoid, entry, running, undefined, true, targets);
+      if (here.complete || here.extra) return here;
+      for (const [id, layout] of this.atlas.layouts.entries()) {
+        if (!layout.pswitch || !layout.portals.some((t) => t.hidden)) continue;
+        const there = this.search({ ...state, id }, { x: layout.pswitch.x, feet: layout.pswitch.y }, as, held, memory, false, avoid,
+          undefined, running, undefined, true, targets);
+        if (there.complete || there.extra) return there;
+      }
+      return here;
+    };
+    const switches = this.switchTargets(state.id, live, suit);
     if (switches.length && withSwitches(suit).complete) {
       const pick = this.search(state, pose, suit, held, memory, flightReady, avoid, entry, live, undefined, false, switches).extra;
       if (pick) return pick.first;
@@ -719,8 +842,14 @@ export class CourseSectorRoutes {
     if (better.some((form) => this.search(state, pose, form, held, memory, flightReady, avoid, entry, live).complete ||
         withSwitches(form).complete || reachesSwitch(form) || cleared(form))) {
       const pick = this.search(state, pose, suit, held, memory, flightReady, avoid, entry, live, undefined, false,
-        this.powerTargets(live)).extra;
+        this.powerTargets(live, suit > 0)).extra;
       if (pick) return pick.first;
+      // A block that can only be reached with a P-switch running, such as
+      // one in a bonus room behind a hidden door: go and work the switch.
+      if (switches.length && withSwitches(suit, this.powerTargets(running, suit > 0)).extra) {
+        const press = this.search(state, pose, suit, held, memory, flightReady, avoid, entry, live, undefined, false, switches).extra;
+        if (press) return press.first;
+      }
     }
     if (cleared(suit)) {
       // Only the blocks the route depends on: leave each in place in turn and
@@ -765,12 +894,16 @@ export class CourseSectorRoutes {
   private lastLayout = -1;
   private cleared = new Set<string>();
   private spentBlocks = new Set<string>();
-  // Unhit ? blocks with the floor to bump each from.
-  private powerTargets(live: (id: number) => SectorData) {
+  private suitSeen = 0;
+  private noTail = new Set<string>();
+  // Unhit ? blocks with the floor to bump each from. For big Mario, only
+  // those not already known to hold something other than a tail.
+  private powerTargets(live: (id: number) => SectorData, big = false) {
     const targets = [];
     for (const [id, layout] of this.atlas.layouts.entries())
       for (const q of layout.qblocks ?? []) {
         if (this.spentBlocks.has(id + "/" + q.x + "/" + q.y)) continue;
+        if (big && this.noTail.has(id + "/" + q.x + "/" + q.y)) continue;
         const graph = live(id), col = q.x >> 4;
         for (let row = (q.y >> 4) + 2; row <= (q.y >> 4) + 5; row++)
           if (graph.tiles[row * graph.cols + col] > 0) {
@@ -784,7 +917,7 @@ export class CourseSectorRoutes {
   private switches = new Map<number, "brick" | "out" | "spent">();
   // The next thing to do about a P-switch in any layout, nearest state first:
   // bump its brick from below, or stand on the switch once it is out.
-  private switchTargets(current: number, live: (id: number) => SectorData) {
+  private switchTargets(current: number, live: (id: number) => SectorData, suit = 0) {
     const targets = [];
     for (const [id, layout] of this.atlas.layouts.entries()) {
       const sw = layout.pswitch;
@@ -792,10 +925,20 @@ export class CourseSectorRoutes {
       const state = this.switches.get(id) ?? (id === current ? "spent" : "brick");
       if (state === "out") targets.push({ id, name: "P-switch", x: sw.x, feet: sw.y - 16 });
       if (state === "brick") {
-        const graph = live(id), col = sw.x >> 4;
-        for (let row = (sw.y >> 4) + 2; row <= (sw.y >> 4) + 5; row++) {
-          const tile = graph.tiles[row * graph.cols + col];
-          if (tile > 0) { targets.push({ id, name: "switch brick", x: sw.x, feet: row * 16, block: sw }); break; }
+        // The floor to bump it from: the first footing below with room to
+        // stand. Plain bricks packed under the switch brick are no bar to big
+        // Mario, who breaks them from below one jump at a time; small Mario
+        // needs the cell under it open.
+        const graph = live(id), col = sw.x >> 4, tileAt = (row: number) => graph.tiles[row * graph.cols + col];
+        let open = false;
+        for (let row = (sw.y >> 4) + 1; row <= (sw.y >> 4) + 8; row++) {
+          const tile = tileAt(row);
+          if (!(tile > 0)) { open = true; continue; }
+          if (tile === 3 && suit > 0 && !open) continue;
+          if (tile > 0) {
+            if (row >= (sw.y >> 4) + 2 && !(tileAt(row - 1) > 0)) targets.push({ id, name: "switch brick", x: sw.x, feet: row * 16, block: sw });
+            break;
+          }
         }
       }
     }

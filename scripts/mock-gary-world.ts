@@ -21,7 +21,8 @@ import { numberedCourseMenu } from "./gary-course-menu.ts";
 import { openVerifiedCourse } from "./verified-course.ts";
 
 const args = process.argv.slice(2);
-const known = ["world", "first", "lives", "seed", "stage", "max-turns", "samples", "out", "policy", "debug-turns", "save-turn"];
+const known = ["world", "first", "lives", "seed", "stage", "max-turns", "samples", "out", "policy", "debug-turns", "save-turn", "save-goal"];
+let savedGoal = false;
 for (const arg of args)
   if (!new RegExp("^--(" + known.join("|") + ")=.+$").test(arg)) throw Error("Unknown option " + arg);
 const option = (name: string) => args.find((a) => a.startsWith("--" + name + "="))?.split("=")[1];
@@ -132,7 +133,9 @@ try {
       if (entranceErrors.has(stage.id)) throw Error(entranceErrors.get(stage.id));
       mkdirSync(join(dir, "run"), { recursive: true });
       mkdirSync(join(dir, "probe"));
-      copyFileSync(join(work, "entrances", stage.id + ".state"), join(dir, "run/world1.state"));
+      // MOCK_START=file starts every life from a saved state instead of the
+      // stage entrance: a development aid for one section of a long course.
+      copyFileSync(process.env.MOCK_START ?? join(work, "entrances", stage.id + ".state"), join(dir, "run/world1.state"));
       live = await openEncounterHost(dir, null, true, "deferred");
       probe = await openEncounterHost(join(dir, "probe"), null, true, "deferred", undefined, true);
       const entrance = await live.next({ op: "load", slot: "world1" });
@@ -146,6 +149,12 @@ try {
         const menu = numberedCourseMenu(view, lives);
         const prepMs = performance.now() - prepareStarted;
         // --save-turn=N keeps the live state before turn N as <stage>.turnN.state.
+        // --save-goal=TEXT keeps the state at the first turn whose goal mentions TEXT.
+        if (option("save-goal") && !savedGoal && String(view.screenGoal ?? view.courseContext ?? "").includes(option("save-goal"))) {
+          savedGoal = true;
+          await live.next({ op: "save", slot: "practice" });
+          copyFileSync(join(dir, "run/practice.state"), join(out, `${stage.id}.goal.state`));
+        }
         if (view.turn === Number(option("save-turn"))) {
           await live.next({ op: "save", slot: "practice" });
           copyFileSync(join(dir, "run/practice.state"), join(out, `${stage.id}.turn${view.turn}.state`));
@@ -193,6 +202,7 @@ try {
         gameSeconds: Number((frames / 60.0988).toFixed(1)),
       });
     } catch (error) {
+      if (process.env.COURSE_DEBUG) console.error("RUNNER ERROR STACK", error?.stack ?? error);
       Object.assign(record, { won: false, outcome: "Runner error: " + (error?.message ?? error),
         decisions: turns.length, livesUsed: turns.at(-1)?.attempt ?? 0 });
     } finally {

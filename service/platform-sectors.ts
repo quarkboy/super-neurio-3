@@ -2,7 +2,7 @@ import { stageTile } from "./stage-routes.ts";
 
 // Immutable cache format. Each edge is tagged for every form that can use it.
 // Suits with the same body size share the flood fill and motion samples.
-export const sectorVersion = 52;
+export const sectorVersion = 57;
 const AIR = 0,
   LEDGE = 1,
   SOLID = 2,
@@ -13,6 +13,7 @@ const RISE = 5,
 // A cell held by an enemy that stays put, such as a Nipper. Mario cannot
 // stand or pass there; a kicked shell can, and clears it.
 export const HAZARD = 7;
+export const MUNCHER_TILE = 0x66;
 // An invisible coin, 1-up or note block. Mario falls through it, a rising
 // jump stops against it, and the bump turns it into an ordinary solid block.
 // It is below SOLID so every "is this open" comparison treats it as air.
@@ -29,6 +30,22 @@ export const COIN = -2;
 export type Lift = { col: number; row: number; kind: "up" | "left" | "right" | "any" };
 const ride = (lift: number) => 0.5 + lift / 1024;
 export const isRide = (tile: number) => tile >= 0.5 && tile < 1;
+// The spot in mid-air under a pipe mouth that hangs with no floor near it.
+// Only a flight reaches it, and Mario does not stand there: he goes straight in.
+export const PERCH = 0.25;
+// Mark a perch under each such mouth of a horizontal room.
+export function withPerches(tiles: number[], cols: number, rows: number, exits: { name: string; x: number; y: number }[]) {
+  const out = [...tiles];
+  for (const exit of exits) {
+    if (exit.name !== "pipe") continue;
+    const col = Math.floor(exit.x / 16), row = Math.floor(exit.y / 16);
+    const open = (r: number) => r < rows && [col - 1, col].every((c) => c >= 0 && tiles[r * cols + c] === AIR);
+    // Opening downward into clear air, with nothing to jump from within reach.
+    if (row < 1 || tiles[(row - 1) * cols + col] < SOLID || ![1, 2, 3, 4, 5, 6, 7].every((k) => open(row + k))) continue;
+    for (const c of [col - 1, col]) out[(row + 3) * cols + c] = PERCH;
+  }
+  return out;
+}
 const rideLift = (tile: number) => Math.round((tile - 0.5) * 1024);
 const passable = (tile: number) => tile < SOLID || tile === HAZARD;
 const empty = (tile: number) => tile === AIR || tile === HIDDEN || tile === COIN;
@@ -73,6 +90,8 @@ export type SectorData = {
   // Cells of a fixed lift's ride that a steerable lift can also reach,
   // with that lift's index.
   also?: Record<number, number>;
+  // Cells of Munchers: floor while a Starman runs.
+  munchers?: number[];
   layers: Layer[];
   // A vertical room has no side walls of its own: walking off one side
   // comes back on at the other.
@@ -108,6 +127,9 @@ export function tileMaterials(
               ? HIDDEN
             // Spikes in the pipe-room tileset: never footing, never a way through.
             : tileset === 8 && (t === 0x0c || t === 0x0d)
+              ? HAZARD
+            // A Muncher: deadly to stand on, except with a Starman running.
+            : tileset === 4 && t === MUNCHER_TILE
               ? HAZARD
             : t === 0x40
               ? COIN
@@ -180,7 +202,14 @@ function standingRow(d: SectorData, row: number, height: number): Platform[] {
   return platforms;
 }
 
-function connections(
+function connections(d: SectorData, layer: Layer, a: Platform, b: Platform): Edge[] {
+  const perch = (p: Platform) => at(d, (((p.left >> 4) % d.cols) + d.cols) % d.cols, p.top >> 4) === PERCH;
+  if (perch(a)) return [];
+  const edges = groundConnections(d, layer, a, b);
+  return perch(b) ? edges.filter((e) => e.flight) : edges;
+}
+
+function groundConnections(
   d: SectorData,
   layer: Layer,
   a: Platform,
@@ -362,7 +391,9 @@ function connections(
     // 68 is the jump that just clears a four-tile step under a low ceiling,
     // where the full 82 would hit it.
     const spring = at(d, Math.floor(start / 16), Math.floor(a.top / 16)) === SPRING;
-    for (const apex of [0, 22, 52, 68, 82, ...(spring ? [86] : []), Math.max(112, -dy + 32)]) {
+    // A flight to a perch goes up to the mouth and no further: the pipe is right above it.
+    const toPerch = at(d, (((b.left >> 4) % d.cols) + d.cols) % d.cols, b.top >> 4) === PERCH;
+    for (const apex of [0, 22, 52, 68, 82, ...(spring ? [86] : []), toPerch ? Math.max(112, -dy + 2) : Math.max(112, -dy + 32)]) {
       const flight = apex >= 112;
       if (flight && !(forms & TAIL)) continue;
       // Measured in the game: a jump of this height is in the air for about
@@ -760,6 +791,15 @@ export function withHiddenBumped(d: SectorData, except?: Set<number>): SectorDat
   const changed: number[] = [];
   const tiles = d.tiles.map((tile, i) => (tile === HIDDEN && !except?.has(i) ? (changed.push(i), SOLID) : tile));
   return repairSectors(d, tiles, changed);
+}
+
+// The same map while a Starman runs: Munchers are floor.
+export function withStarRunning(d: SectorData) {
+  const cells = (d.munchers ?? []).filter((i) => d.tiles[i] === HAZARD);
+  if (!cells.length) return d;
+  const tiles = [...d.tiles];
+  for (const i of cells) tiles[i] = SOLID;
+  return repairSectors(d, tiles, cells);
 }
 
 // The swap a running P-switch makes, on a list of materials.

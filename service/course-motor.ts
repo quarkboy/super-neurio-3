@@ -1644,6 +1644,7 @@ export async function menu(
   const beforeFlashInv = r[0x552];
   const beforeSuitLost = r[0x554];
   const beforeLives = r[0x736];
+  const beforeStar = r[0x553];
   const beforeStunnedShells = stunnedShellCount(r);
   for (const [i, p] of forecasts.entries()) {
     const m = trials[i],
@@ -1690,7 +1691,10 @@ export async function menu(
       (queuedSuit > 0 && queuedSuit !== beforeQueueSuit);
     // Only advertise powerup pickup when a powerup was already visible on screen
     // (never spoil the contents of an unhit ? block).
+    // A Starman caught: its timer jumps up.
+    const gainedStar = endRam[0x553] > beforeStar + 40;
     const powerupGain =
+      gainedStar ? "Starman" :
       hasVisiblePowerup && (gainedLife || gainedSuit)
         ? gainedLife
           ? "1-Up"

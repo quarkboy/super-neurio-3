@@ -43,6 +43,8 @@ export function stageCombat(p) {
   if (r[0x727] !== 7 || r[0x70a] !== 2) return null;
   const i = r.subarray(0x671, 0x676).findIndex((id, slot) => id === 0x18 && r[0x661+slot] !== 0);
   if (i < 0) return null;
+  // Fallen through the floor he broke: beaten, though the object lingers.
+  if (r[0xa3+i] + 256*r.readInt8(0x88+i) > 432) return null;
   return { name: "Bowser", objective: "Defeat Bowser", supported: false, phase: 0, actorKey: "",
     x: r[0x91+i] + 256*r[0x76+i] + 16, y: r[0xa3+i] + 256*r.readInt8(0x88+i) };
 }

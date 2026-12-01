@@ -169,6 +169,51 @@ function localRecommendation(p, room, target, entries, forecasts) {
     held = (q) =>
       Buffer.from(q.ram, "base64").subarray(0x661, 0x666).includes(4);
   const before = distance(pose.x, pose.feet, held(p));
+  // Bowser is beaten by his own weight: each time he comes down he breaks the
+  // castle bricks under him, and once he has broken through he falls. What
+  // counts as progress against him is bricks gone from the arena floor (the
+  // screen Mario is on), and Bowser gone.
+  const bowser = stageCombat(p)?.name === "Bowser";
+  const first = Math.floor(pose.x / 256) * 16;
+  // Only the columns with nothing but brick down to the bottom let him
+  // through: the floor is thick in the middle and stone under its edges.
+  // Bricks there count in full, the rest a little, and with no brick to be
+  // had the place to stand is over those columns, where he aims his jump.
+  const nowCart = Buffer.from(p.cart, "base64");
+  const pit: number[] = [];
+  if (bowser)
+    for (let col = first + 1; col < first + 15; col++)
+      // Still the place to lure him once every brick there is gone: he has
+      // yet to come down on the hole.
+      if ([24, 25, 26].every((row) => stageTile(nowCart, col, row, false) !== 0xe4)) pit.push(col);
+  const pitX = pit.length ? (pit[0] + pit.at(-1)! + 1) * 8 : pose.x;
+  // Once the hole is open he has to come down on it, and he comes down where
+  // Mario is when he leaps. Mario cannot stand on a hole, but he can be in
+  // the air over it: so he keeps jumping across.
+  const holeOpen = bowser && pit.length > 0 &&
+    pit.every((col) => [24, 25, 26].every((row) => stageTile(nowCart, col, row, false) !== 0x9c));
+  const crosses = (f, end) => holeOpen && (f.path ?? []).some(([x]) => x >= pit[0] * 16 && x < (pit.at(-1)! + 1) * 16) &&
+    (end.x < pit[0] * 16 - 4 || end.x > (pit.at(-1)! + 1) * 16 + 4);
+  const bricks = (q) => {
+    const cart = Buffer.from(q.cart, "base64");
+    let n = 0;
+    for (let row = 20; row < 27; row++)
+      for (let col = first; col < first + 16; col++)
+        if (stageTile(cart, col, row, false) === 0x9c) n += pit.includes(col) ? 1 : 0.15;
+    return n;
+  };
+  const standing = bowser ? bricks(p) : 0;
+  if (bowser && process.env.COURSE_DEBUG) {
+    const r = Buffer.from(p.ram, "base64"), i = [0, 1, 2, 3, 4, 5, 6, 7].find((k) => r[0x671 + k] === 0x18 && r[0x661 + k] !== 0);
+    let floor = "";
+    for (const row of [24, 25, 26]) { for (let col = first; col < first + 16; col++) floor += stageTile(nowCart, col, row, false) === 0x9c ? "#" : stageTile(nowCart, col, row, false) === 0xe4 ? "=" : "."; floor += " "; }
+    console.error("BOWSERPOS mario " + pose.x + "," + pose.feet + " bowser " + (i === undefined ? "none" : (r[0x91 + i] + 256 * r[0x76 + i]) + "," + (r[0xa3 + i] + 256 * r.readInt8(0x88 + i)) + " vy " + r.readInt8(0xcf + 1 + i)) + " floor " + floor);
+  }
+  const bowserThere = (q) => {
+    const r = Buffer.from(q.ram, "base64");
+    return [0, 1, 2, 3, 4, 5, 6, 7].some((i) => r[0x671 + i] === 0x18 && r[0x661 + i] !== 0 &&
+      r[0xa3 + i] + 256 * r.readInt8(0x88 + i) <= 432);
+  };
   const wantsShell =
     distance(pose.x, pose.feet, true) < distance(pose.x, pose.feet, false);
   let best = null;
@@ -183,15 +228,23 @@ function localRecommendation(p, room, target, entries, forecasts) {
       wantsShell &&
       (move.brokeBrick || move.pickedUpShell || move.stunnedNewShell);
     const gain =
-      progress +
+      // Against Bowser, where Mario stands matters less than staying alive
+      // near him: closing the distance is worth little.
+      (bowser ? Math.max(-30, Math.min(30, Math.abs(pose.x - pitX) - Math.abs(end.x - pitX))) : progress) +
       (prerequisite ? 100 : 0) +
       (risk?.boss_hits ?? 0) * 40 +
-      (risk?.objectives ?? 0) * 100;
-    if (gain <= 0) continue;
+      (risk?.objectives ?? 0) * 100 +
+      (bowser && f ? 120 * (standing - bricks(f)) + (bowserThere(f) ? 0 : 1000) + (crosses(f, end) ? 60 : 0) : 0);
+    if (bowser && process.env.COURSE_DEBUG)
+      console.error("BOWSER " + id + " " + move.kind + " end " + end.x + "," + end.feet + " gain " + Math.round(gain) + " bricks " + standing + ">" + (f ? bricks(f) : "?") +
+        " there " + (f ? bowserThere(f) : "?") + " pit " + pit.join(",") + " surv " + risk?.survived + "/" + risk?.samples);
+    // Against Bowser, holding the spot over the bricks is itself the move
+    // while nothing is breaking; the first item of the menu is not.
+    if (gain <= 0 && !(bowser && gain > -6)) continue;
     const score = !risk ? gain :
       gain * (risk.survived / risk.samples) -
       (120 * (risk.samples - risk.survived + risk.damaged)) / risk.samples;
-    if (score > 0 && (!best || score > best.score))
+    if ((score > 0 || (bowser && score > -6)) && (!best || score > best.score))
       best = { id, score, end, prerequisite };
   }
   return best;
@@ -341,7 +394,7 @@ export async function openDirectedCourse(
     }
     mappedEdge = fixed ? firstEdge(fixed) : null;
     if (process.env.COURSE_DEBUG)
-      console.error("COURSE_DEBUG route turn " + (turn + 1) + " at " + pose.x + "," + pose.feet + " suit " + suit + (held ? " shell" : "") + (flightReady ? " P" : "") + " fixed " +
+      console.error("COURSE_DEBUG route turn " + (turn + 1) + " at " + pose.x + "," + pose.feet + " suit " + suit + (ram[0x553] ? " star" + ram[0x553] : "") + (held ? " shell" : "") + (flightReady ? " P" : "") + " fixed " +
         (fixed ? fixed.name + "@" + fixed.x + "," + fixed.y + " first " + firstKey(fixed) + " cost " + Math.round(fixed.path.cost) : "none") +
         " avoiding " + avoid.map(a => [a.action, a.x, a.y].join("/")).join(" ") +
         " blocked " + [...blockedEdges].filter(([, until]) => until > turn).map(([k]) => k.split("/").slice(-3).join("/")).join(" "));
@@ -446,6 +499,57 @@ export async function openDirectedCourse(
             resource.name + " at (" + resource.x + ", " + resource.y + ").",
         };
     }
+    // Under a block the route wants bumped: try standing still, or a step
+    // either way, then a jump, and take the first that changes the block.
+    // Mario often arrives with some speed left, and a jump on the move
+    // carries him out from under it.
+    if (resource?.kind === "vine" && fixed?.block && !ram[0xd8] && Math.abs(pose.x - resource.x) <= 40 && pose.feet > resource.y) {
+      // The block itself, and anything between it and Mario's head: bricks
+      // packed under a switch brick are broken on the way to it.
+      const at = (cart: Buffer) => Array.from({ length: Math.max(1, Math.min(8, (pose.feet >> 4) - (resource.y >> 4) - 1)) },
+        (_, k) => stageTile(cart, resource.x >> 4, (resource.y >> 4) + k, Boolean(room.verticalRows))).join(",");
+      const now = at(Buffer.from(p.cart, "base64")), tries: number[][] = [];
+      for (const settle of [0, 12])
+        for (const step of [0, 2, 4, 6, 8, 10, 14])
+          for (const dir of step ? [128, 64] : [0])
+            tries.push([...Array(settle).fill(0), ...Array(step).fill(dir), ...Array(step ? 8 : 0).fill(0), ...Array(14).fill(1), ...Array(70).fill(0)]);
+      // Arriving at a run: jump at once and steer back, so as to come down
+      // by the block and not a hundred pixels past it.
+      for (const back of [64, 128])
+        for (const wait of [0, 3, 6])
+          tries.push([...Array(wait).fill(0), ...Array(14).fill(back | 1), ...Array(24).fill(back), ...Array(50).fill(0)]);
+      const { forecasts: bumps = [] } = await live.next({ op: "probe_course", summarize_rng: true,
+        moves: tries.map((masks) => ({ masks, jump: false, skip_onward: true, rng_samples: 1 })) })
+        .catch((error) => (console.error("bump probe failed: " + error), { forecasts: [] }));
+      // A giant ? block is an object and leaves the tiles alone: there the
+      // sign is the item coming out.
+      const items = (ramOf: Buffer) => [0, 1, 2, 3, 4, 5, 6, 7].filter((i) => ramOf[0x661 + i] && [0x0b, 0x0c, 0x0d, 0x19, 0x1e].includes(ramOf[0x671 + i])).length;
+      // Of those that work, the one that leaves Mario nearest the block:
+      // what comes out of it has to be caught next.
+      // On a Muncher course the star must head onward, to the right: it
+      // comes out moving away from the side of the block Mario hit, and one
+      // going back the way he came costs several decisions to catch.
+      const starX = (f) => {
+        const r = Buffer.from(f.ram, "base64");
+        const i = [0, 1, 2, 3, 4, 5, 6, 7].find((k) => r[0x661 + k] && r[0x671 + k] === 0x0c);
+        return i === undefined ? null : r[0x91 + i] + 256 * r[0x76 + i] + 8;
+      };
+      const rank = (f) => {
+        const star = state.graph.munchers ? starX(f) : null;
+        return Math.abs(position(f).x - resource.x) + (star !== null && star < resource.x - 2 ? 500 : 0);
+      };
+      let hit = -1;
+      for (const [i, f] of bumps.entries()) {
+        if (!f.rng?.survived || !(at(Buffer.from(f.cart, "base64")) !== now || items(Buffer.from(f.ram, "base64")) > items(ram))) continue;
+        if (hit < 0 || rank(f) < rank(bumps[hit])) hit = i;
+      }
+      if (hit >= 0)
+        advice = {
+          move: { name: "Bump the block", masks: tries[hit], end: position(bumps[hit]) },
+          target: resource,
+          screenGoal: resource.name + " at (" + resource.x + ", " + resource.y + ").",
+        };
+    }
     const routeSearchMs = Math.round(performance.now() - searchStart);
     onPreparationPhase?.("menu");
     const motor = room.verticalRows
@@ -470,15 +574,42 @@ export async function openDirectedCourse(
     if (flightTarget && (edge?.flight || flying || onRunway)) {
       if (flying) flightTarget.turn = history.length;
       const t = flightTarget, dir = t.x >= t.fromX ? 128 : 64, back = dir === 128 ? 64 : 128;
+      // Flying up to a pipe mouth that hangs in the air, Up is held so that
+      // Mario goes straight in, and he lines up with it more closely.
+      const intoPipe = Boolean(fixed?.name.endsWith("pipe") && Math.abs(fixed.x - t.x) <= 24 && fixed.y < t.y);
       const flap = (steer: number, cycles: number) =>
-        Array.from({length: Math.max(1, cycles)}, () => [steer | 2, steer | 2, steer | 2, ...Array(5).fill(steer | 3)]).flat();
+        Array.from({length: Math.max(1, cycles)}, () => [steer | 2, steer | 2, steer | 2, ...Array(5).fill(steer | 3)]).flat()
+          .map((mask) => (intoPipe ? mask | 16 : mask));
       const toTakeoff = Math.abs(t.fromX - pose.x), toward = t.fromX >= pose.x ? 128 : 64;
+      // Up into a hanging mouth, steered flap by flap. In the air a sideways
+      // drift never dies away, so no fixed schedule keeps Mario under the
+      // mouth: each flap is aimed from where he is and how fast he is
+      // drifting, on the probe emulator, and the flaps that result are the move.
+      const guided = async (prefix: number[], cycles: number) => {
+        await saveFork(live, probe, p);
+        let q = prefix.length ? await applyMasks(probe, prefix) : p;
+        const out = [...prefix];
+        for (let c = 0; c < cycles; c++) {
+          const r = Buffer.from(q.ram, "base64"), at = position(q);
+          if (r[0xf1] || (c > 0 && !r[0xd8])) break;
+          if (r[0x571] || roomKey(q) !== key) { out.push(...Array(Math.min(16, 180 - out.length)).fill(16)); break; }
+          const ahead = fixed.x - at.x - (r.readInt8(0xbd) / 16) * 12;
+          const steer = ahead > 2 ? 128 : ahead < -2 ? 64 : 0;
+          const cycle = [steer | 18, steer | 18, steer | 18, ...Array(5).fill(steer | 19)];
+          out.push(...cycle);
+          q = await applyMasks(probe, cycle);
+        }
+        return out;
+      };
       let masks: number[], text: string;
       if (flying) {
         // Straight up the opening, then over to the landing once above it.
-        const steer = pose.feet > t.y + 8 ? (toTakeoff > 10 ? toward : 0) : dir;
+        const mouthX = intoPipe ? fixed.x : t.fromX, off = Math.abs(mouthX - pose.x);
+        const steer = intoPipe ? (off > 4 ? (mouthX >= pose.x ? 128 : 64) : 0)
+          : pose.feet > t.y + 8 ? (toTakeoff > 10 ? toward : 0) : dir;
         masks = flap(steer, 20);
         text = pose.feet > t.y + 8 ? "Keep flapping up the opening." : "Steer onto the landing.";
+        if (intoPipe) masks = await guided([], 20);
       } else {
         const layer = state.graph.layers[suit === 0 ? 0 : 1], runway = footingPlatform(state.graph, layer, pose);
         // The P meter needs about 192 px of running; the run can start up a slope.
@@ -491,6 +622,7 @@ export async function openDirectedCourse(
           const run = Math.min(150, Math.ceil(toTakeoff / 2.3));
           masks = [...Array(run).fill(toward | 2), ...flap(0, Math.floor((176 - run) / 8))];
           text = "Run the runway and take off.";
+          if (intoPipe && run < 150) masks = await guided(Array(run).fill(toward | 2), Math.floor((176 - run) / 8));
           // A stunned Koopa wakes after a while, even in hand. Rehearse the
           // whole climb before committing: if the shell would not last it,
           // wait for the Koopa to wake and stomp it again for a fresh one.
@@ -751,7 +883,11 @@ export async function openDirectedCourse(
                 ...(state.graph.lifts && f && { riding: liftUnder(Buffer.from(f.ram, "base64"), end) }) },
             )
           : null;
-        const progress = path ? (shell?.path ?? fixed.path).cost - path.cost : -60;
+        // With a Starman running the measure is ground covered per frame,
+        // not per decision: a long floaty jump covers more than a short run
+        // and still loses the race against the star.
+        const hurry = state.graph.munchers && ram[0x553] > 6 ? 64 / Math.max(24, f?.frames ?? m.masks.length) : 1;
+        const progress = path ? ((shell?.path ?? fixed.path).cost - path.cost) * hurry : -60;
         const aim = ledge
           ? { x: ledge.x, feet: ledge.y }
           : shell ?? { x: waypoint.x, feet: waypoint.y };

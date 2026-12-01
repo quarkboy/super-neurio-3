@@ -113,6 +113,8 @@ type Layout = {
   pswitch?: { x: number; y: number };
   // Visible ? blocks. What is inside one is not recorded.
   qblocks?: { x: number; y: number }[];
+  // Where the level places enemies that leave a shell.
+  carriers?: Point[];
 };
 type Atlas = { version: number; rom: string; stage: string; layouts: Layout[] };
 const folder = () =>
@@ -154,7 +156,7 @@ export async function prepareSectors(
     const cols = room.width / 16,
       rows = room.verticalRows || 27,
       vertical = !!room.verticalRows;
-    const tiles = tileMaterials(cart, cols, rows, vertical, r[0x70a]);
+    const tiles = tileMaterials(cart, cols, rows, vertical, r[0x70a], stationaryEnemies(cart, cols));
     const portals = room.portals.map(({ dormant, ...t }) => ({
       ...t,
       usable: !t.hidden && hasDoorFooting(t, cart, vertical),
@@ -169,6 +171,9 @@ export async function prepareSectors(
         const t = stageTile(cart, col, row, vertical);
         if (t !== undefined && t >= 0x60 && t <= 0x65) qblocks.push({ x: col * 16 + 8, y: row * 16 });
       }
+    const carriers: Point[] = [];
+    for (let i = 0x1b41; i + 2 < 0x1bd0 && cart[i] !== 255; i += 3)
+      if ([0x6c, 0x6d, 0x70].includes(cart[i])) carriers.push({ x: cart[i + 1] * 16 + 8, feet: (cart[i + 2] & 31) * 16 + 16 });
     const boss = room.landmarks.find((t) => ["Boom Boom", "Koopaling", "Bowser"].includes(t.name));
     const key = JSON.stringify([
       room.key,
@@ -218,6 +223,7 @@ export async function prepareSectors(
       ...(boss ? { boss: { x: boss.x, feet: boss.y + 8 } } : {}),
       ...(pswitch ? { pswitch } : {}),
       ...(qblocks.length ? { qblocks } : {}),
+      ...(carriers.length ? { carriers } : {}),
     });
     pending.push({ id, path, doorLinks: r[0x375] !== 0 });
     return id;
@@ -258,6 +264,14 @@ export async function prepareSectors(
   return data;
 }
 
+// Cells of the level's stationary enemies (the Nipper that stays in place), from its object list.
+function stationaryEnemies(cart: Buffer, cols: number) {
+  const cells: number[] = [];
+  for (let i = 0x1b41; i + 2 < 0x1bd0 && cart[i] !== 255; i += 3)
+    if (cart[i] === 0x33) cells.push((cart[i + 2] & 31) * cols + cart[i + 1]);
+  return cells;
+}
+
 // A door can open in mid-air. Mario's first footing is whatever is below it.
 function settle(graph: SectorData, point: Point): Point {
   const col = Math.floor(point.x / 16);
@@ -276,6 +290,10 @@ export class CourseSectorRoutes {
   reset() {
     this.active.clear();
     this.portals.clear();
+    // A new life finds the level's enemies, switches and blocks back in place.
+    this.cleared.clear();
+    this.switches.clear();
+    this.spentBlocks.clear();
   }
   scrollPoint(state, pose, ram, seen, previous) {
     if (!state) return null;
@@ -334,12 +352,23 @@ export class CourseSectorRoutes {
     for (const { layout, id } of matching) {
       const base = layout.graph,
         graph = this.active.get(id) ?? base;
+      // An enemy that stays put counts until Mario has had its spot on screen
+      // and found it gone.
+      const ram = Buffer.from(p.ram, "base64"), camera = ram[0xfd] + 256 * ram[0x12];
+      for (const cell of stationaryEnemies(cart, base.cols)) {
+        const x = (cell % base.cols) * 16, y = Math.floor(cell / base.cols) * 16;
+        if (x < camera + 16 || x > camera + 224) continue;
+        const alive = [0, 1, 2, 3, 4].some((i) => ram[0x661 + i] && ram[0x671 + i] === 0x33 &&
+          Math.abs(ram[0x91 + i] + 256 * ram[0x76 + i] - x) <= 24 && Math.abs(ram[0xa3 + i] + 256 * ram.readInt8(0x88 + i) - y) <= 32);
+        if (!alive) this.cleared.add(id + "/" + cell);
+      }
       let tiles = tileMaterials(
         cart,
         base.cols,
         base.rows,
         layout.vertical,
         Number(key.split("/")[0]),
+        stationaryEnemies(cart, base.cols).filter((cell) => !this.cleared.has(id + "/" + cell)),
       );
       // The game does not rewrite the map while a P-switch runs; it reads
       // bricks as coins and coins as bricks until the timer ends.
@@ -455,6 +484,14 @@ export class CourseSectorRoutes {
     const search = (graphOf: (id: number) => SectorData, wanted?: Set<string>) =>
       this.search(state, pose, suit, held, memory, flightReady, avoid, entry, graphOf, wanted);
     const real = search(live);
+    // The way on needs a shell and none has been seen here yet: go to where
+    // the level places a carrier before anything that cannot be undone.
+    if (real.first?.path?.gate && !held && !shellKnown) {
+      const carriers = (this.atlas.layouts[state.id].carriers ?? [])
+        .map((c) => ({ id: state.id, name: "shell carrier", x: c.x, feet: c.feet }));
+      const pick = this.search(state, pose, suit, held, memory, flightReady, avoid, entry, live, undefined, false, carriers).extra;
+      if (pick && Math.hypot(pick.first.x - pose.x, pick.first.y - pose.feet) > 96) return pick.first;
+    }
     if (real.complete) return real.first;
     const hidden = this.atlas.layouts.map((_, id) => id).filter((id) => live(id).tiles.includes(HIDDEN));
     // The same idea for doors and brick walls behind P-switches. A course can
@@ -524,6 +561,7 @@ export class CourseSectorRoutes {
     }
     return search(live, this.needed).bump?.first ?? real.first;
   }
+  private cleared = new Set<string>();
   private spentBlocks = new Set<string>();
   // Unhit ? blocks with the floor to bump each from.
   private powerTargets(live: (id: number) => SectorData) {
@@ -622,7 +660,9 @@ export class CourseSectorRoutes {
           held,
           n.first === null && flightReady,
           {
-            allowShellAcquisition: this.shellByLayout.get(n.id) ?? true,
+            // A shell is to be had where one has been seen, or where the
+            // level is known to place an enemy that leaves one.
+            allowShellAcquisition: Boolean(this.shellByLayout.get(n.id) || layout.carriers?.length),
             ...(stalled.length && { avoid: (e) => stalled.some((a) => Math.abs(a.x - e.x) <= 40 && Math.abs(a.y - e.y) <= 48) }),
           },
         );

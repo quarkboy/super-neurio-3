@@ -1509,6 +1509,13 @@ export async function menu(
       masks: [64, 64, 64 | 2, 64 | 2, ...repeat(0, 18)],
       jump: false,
     });
+    // A small hop first puts the tail level with a brick one tile up.
+    for (const dir of [128, 64])
+      pushIfRoom({
+        kind: dir === 128 ? "tail swipe right" : "tail swipe left",
+        masks: [dir | 1, dir | 1, dir | 1, dir, dir, dir | 2, dir | 2, dir | 2, ...repeat(0, 22)],
+        jump: true,
+      });
     // Tail flutter / glide jumps (jump then tap A repeatedly to slow descent).
     if (s.grounded) {
       pushIfRoom({

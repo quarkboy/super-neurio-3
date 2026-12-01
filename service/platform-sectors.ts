@@ -2,7 +2,7 @@ import { stageTile } from "./stage-routes.ts";
 
 // Immutable cache format. Each edge is tagged for every form that can use it.
 // Suits with the same body size share the flood fill and motion samples.
-export const sectorVersion = 20;
+export const sectorVersion = 23;
 const AIR = 0,
   LEDGE = 1,
   SOLID = 2,
@@ -10,6 +10,9 @@ const AIR = 0,
   GRAB = 4;
 const RISE = 5,
   FALL = 6;
+// A cell held by an enemy that stays put, such as a Nipper. Mario cannot
+// stand or pass there; a kicked shell can, and clears it.
+export const HAZARD = 7;
 // An invisible coin, 1-up or note block. Mario falls through it, a rising
 // jump stops against it, and the bump turns it into an ordinary solid block.
 // It is below SOLID so every "is this open" comparison treats it as air.
@@ -17,6 +20,7 @@ export const HIDDEN = -1;
 const hiddenTiles = [0x44, 0x45, 0x46];
 // A coin is air until a P-switch runs; then coins are bricks and bricks are coins.
 export const COIN = -2;
+const passable = (tile: number) => tile < SOLID || tile === HAZARD;
 const empty = (tile: number) => tile === AIR || tile === HIDDEN || tile === COIN;
 const ALL = 127,
   SMALL = 1,
@@ -59,6 +63,7 @@ export function tileMaterials(
   rows: number,
   vertical: boolean,
   tileset = 0,
+  hazards: number[] = [],
 ) {
   const tiles = [];
   for (let r = 0; r < rows; r++)
@@ -92,6 +97,7 @@ export function tileMaterials(
                     : AIR,
       );
     }
+  for (const cell of hazards) if (tiles[cell] === AIR) tiles[cell] = HAZARD;
   return tiles;
 }
 function formViews(edges: Edge[], height: number) {
@@ -114,8 +120,11 @@ function standingRow(d: SectorData, row: number, height: number): Platform[] {
     c >= 0 &&
     c < d.cols &&
     !empty(at(d, c, row)) &&
-    at(d, c, row - 1) < SOLID &&
-    (height <= 16 || at(d, c, row - 2) < SOLID);
+    at(d, c, row) !== HAZARD &&
+    // Footing under a stationary enemy is still footing: it is where Mario
+    // stands once a shell has cleared the cell. Getting there is shell-only.
+    passable(at(d, c, row - 1)) &&
+    (height <= 16 || passable(at(d, c, row - 2)));
   const seen = new Uint8Array(d.cols),
     platforms = [];
   for (let c = 0; c < d.cols; c++) {
@@ -295,7 +304,8 @@ function connections(
           blocked = false,
           side = false,
           head = false,
-          lift = false;
+          lift = false,
+          hazard = false;
         const bricks = new Set<number>();
         for (let s = 1; s <= steps && !blocked; s++) {
           const t = s / steps,
@@ -331,6 +341,10 @@ function connections(
                 break;
               }
               if (tile < SOLID) continue;
+              if (tile === HAZARD) {
+                hazard = true;
+                continue;
+              }
               if (tile === SOLID || tile === RISE || tile === FALL) {
                 blocked = true;
                 break;
@@ -382,8 +396,12 @@ function connections(
           if (!best.has(key) || cost < best.get(key)!.cost) best.set(key, edge);
         };
         if (head && !(forms & TALL)) continue;
-        if (side) {
-          add(TAIL, "tail-swipe the bricks");
+        // Past a stationary enemy only a shell goes first.
+        if (hazard) {
+          if (!head) add(ALL, "kick a shell through the bricks", true);
+        } else if (side) {
+          // A tail reaches bricks beside Mario, not ones he is falling past.
+          if (Math.abs(dy) <= 16) add(TAIL, "tail-swipe the bricks");
           add(head ? TALL : ALL, "kick a shell through the bricks", true);
         } else
           add(

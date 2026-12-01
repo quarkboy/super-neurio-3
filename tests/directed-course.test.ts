@@ -253,9 +253,9 @@ test("at the pyramid wall the director recommends a safe approach to the upper p
     const session = await openDirectedCourse(live,probe,stage,{topology,searchMs:0});
     const v = await session.view();
     assert.equal(v.hash,"297b578a5c3ff1efb9886a4a692dbb81516948414edcdda77809bb0a9c9814f7");
-    assert.match(v.screenGoal,/platform near \(760, 256\)/);
+    assert.match(v.screenGoal,/platform near \(808, 304\)/);
     assert.equal(v.shortGoal.kind,"platform");
-    assert.deepEqual([v.shortGoal.target.x,v.shortGoal.target.y],[760,256]);
+    assert.deepEqual([v.shortGoal.target.x,v.shortGoal.target.y],[808,304]);
     const id = v.courseContext.match(/explorer recommends (\w+)/)?.[1];
     assert.ok(id && v.byId.has(id));
     assert.ok(v.considered[id].end.x < 843);

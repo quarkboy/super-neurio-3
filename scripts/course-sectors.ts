@@ -769,7 +769,7 @@ export class CourseSectorRoutes {
     const queue = [{ id: state.id, point: pose, cost: 0, first: null }],
       seen = new Map(),
       layouts = this.atlas.layouts;
-    let frontier = null, returnFrontier = null,
+    let frontier = null, returnFrontier = null, again = null,
       complete = null;
     // An exit in this room that has never been used and that the platform
     // graph cannot reach. The graph misses stairs in narrow shafts and other
@@ -850,21 +850,28 @@ export class CourseSectorRoutes {
           if (entryMouth === t) entryFrontier = r;
           else if (!frontier || r.cost < frontier.cost) frontier = r;
         }
-        const observed = memory.destinations(layout.key, t);
+        // An exit already used whose far side the map does not have, such as
+        // the pipe to an airship's cabin. A later life has to use it again.
+        else if (t.dest === undefined && (!again || r.cost < again.cost)) again = r;
+        // Where play has seen this exit lead, when that is a room the map
+        // knows. A boss room can read differently live than in the map (the
+        // fight changes it); then the map's own pairing still stands, or a
+        // second life would find no way to the exit it used on the first.
+        const observed = memory.destinations(layout.key, t).flatMap((dest) => {
+          const id =
+            t.dest !== undefined && layouts[t.dest].key === dest.room
+              ? t.dest
+              : layouts.findIndex((l) => l.key === dest.room);
+          return id >= 0 ? [{ id, dest }] : [];
+        });
         if (observed.length) {
-          for (const dest of observed) {
-            const id =
-              t.dest !== undefined && layouts[t.dest].key === dest.room
-                ? t.dest
-                : layouts.findIndex((l) => l.key === dest.room);
-            if (id >= 0)
-              queue.push({
-                id,
-                point: dest,
-                cost: r.cost + 32,
-                first: r.first,
-              });
-          }
+          for (const { id, dest } of observed)
+            queue.push({
+              id,
+              point: dest,
+              cost: r.cost + 32,
+              first: r.first,
+            });
         } else if (t.dest !== undefined && t.arrival)
           queue.push({
             id: t.dest,
@@ -874,7 +881,7 @@ export class CourseSectorRoutes {
           });
       }
     }
-    const pick = complete ?? frontier ?? entryFrontier ?? (unreachedExit ? null : returnFrontier);
+    const pick = complete ?? frontier ?? entryFrontier ?? (unreachedExit ? null : returnFrontier ?? again);
     // Two rooms joined by one door can each plan a way onward through that
     // door. After several trips the map is evidently wrong about what lies
     // beyond it, so hand the room to the explorer.

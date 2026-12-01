@@ -2,7 +2,7 @@ import { stageTile } from "./stage-routes.ts";
 
 // Immutable cache format. Each edge is tagged for every form that can use it.
 // Suits with the same body size share the flood fill and motion samples.
-export const sectorVersion = 40;
+export const sectorVersion = 42;
 const AIR = 0,
   LEDGE = 1,
   SOLID = 2,
@@ -45,6 +45,8 @@ type Edge = {
   action: string;
   shell: boolean;
   flight: boolean;
+  // Floor needed behind the takeoff for a jump taller than a standing one.
+  runUp?: number;
   barriers?: number[];
 };
 type Layer = {
@@ -302,12 +304,10 @@ function connections(
       if (!apex && (dy < 0 || (dy > 0 && Math.abs(dx) < 8))) continue;
       // Measured: a standing jump rises 71 px, 78 after a 14 px run and 86
       // after 41 px. A five-tile step needs that much floor behind the
-      // takeoff. Steps up to 78 px are left alone: Mario usually arrives
-      // at the takeoff already moving.
-      if (!flight && -dy > 78 && !(spring && apex === 86)) {
-        const room = dx > 0 ? start - a.left - 8 : dx < 0 ? a.right - 8 - start : Math.max(start - a.left - 8, a.right - 8 - start);
-        if (room < 40) continue;
-      }
+      // takeoff, checked when routing, where a run-up across joined slopes
+      // can be followed. Steps up to 78 px are left alone: Mario usually
+      // arrives at the takeoff already moving.
+      const runUp = !flight && -dy > 78 && !(spring && apex === 86) ? 40 : 0;
       const peak = apex
         ? Math.sqrt(apex) / (Math.sqrt(apex) + Math.sqrt(apex + dy))
         : 0;
@@ -408,6 +408,7 @@ function connections(
             action,
             shell,
             flight,
+            ...(runUp && { runUp }),
             ...(bricks.size ? { barriers: [...bricks] } : {}),
           };
           const key = [action, usable, shell, flight].join("/");
@@ -747,7 +748,7 @@ export function sectorRoute(
     for (const index of layer.views[n.id][suit === 3 || suit === 5 ? 1 : 0]) {
       const e = layer.edges[n.id][index];
       if (e.shell && !held && !allowShellAcquisition) continue;
-      if (e.flight && !(n.id === start.id && flightReady)) {
+      if (e.flight && !(n.id === start.id && flightReady) || e.runUp) {
         const runway = layer.platforms.find((p) => p.id === n.id)!;
         const length =
           e.x > e.fromX
@@ -757,7 +758,7 @@ export function sectorRoute(
               : Math.max(e.fromX - runwayEnd(layer, runway, 1), runwayEnd(layer, runway, -1) - e.fromX);
         // Measured on ice, the slowest footing: the P meter fills after
         // 192 px of running from a standstill.
-        if (length < 192) continue;
+        if (length < (e.flight ? 192 : e.runUp!)) continue;
       }
       const key = e.to + "@" + e.x;
       const g =

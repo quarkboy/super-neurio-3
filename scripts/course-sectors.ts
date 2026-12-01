@@ -290,6 +290,7 @@ export class CourseSectorRoutes {
   reset() {
     this.active.clear();
     this.portals.clear();
+    this.carrierGone.clear();
     // A new life finds the level's enemies, switches and blocks back in place.
     this.cleared.clear();
     this.switches.clear();
@@ -357,7 +358,9 @@ export class CourseSectorRoutes {
       const ram = Buffer.from(p.ram, "base64"), camera = ram[0xfd] + 256 * ram[0x12];
       for (const cell of stationaryEnemies(cart, base.cols)) {
         const x = (cell % base.cols) * 16, y = Math.floor(cell / base.cols) * 16;
-        if (x < camera + 16 || x > camera + 224) continue;
+        // On screen both ways: the view also scrolls up and down.
+        const cameraY = position(p).cameraY;
+        if (x < camera + 16 || x > camera + 224 || y < cameraY + 16 || y > cameraY + 200) continue;
         const alive = [0, 1, 2, 3, 4].some((i) => ram[0x661 + i] && ram[0x671 + i] === 0x33 &&
           Math.abs(ram[0x91 + i] + 256 * ram[0x76 + i] - x) <= 24 && Math.abs(ram[0xa3 + i] + 256 * ram.readInt8(0x88 + i) - y) <= 32);
         if (!alive) this.cleared.add(id + "/" + cell);
@@ -385,6 +388,9 @@ export class CourseSectorRoutes {
       if (t === undefined || t < 0x60 || t > 0x65) this.spentBlocks.add(best.id + "/" + q.x + "/" + q.y);
       else this.spentBlocks.delete(best.id + "/" + q.x + "/" + q.y);
     }
+    // Coming back into a room finds its shell carrier there again.
+    if (best.id !== this.lastLayout) this.carrierGone.delete(best.id);
+    this.lastLayout = best.id;
     // Where the P-switch stands now: still in its brick, out and waiting, or spent.
     const sw = best.layout.pswitch;
     if (sw) {
@@ -489,8 +495,16 @@ export class CourseSectorRoutes {
     if (real.first?.path?.gate && !held && !shellKnown) {
       const carriers = (this.atlas.layouts[state.id].carriers ?? [])
         .map((c) => ({ id: state.id, name: "shell carrier", x: c.x, feet: c.feet }));
-      const pick = this.search(state, pose, suit, held, memory, flightReady, avoid, entry, live, undefined, false, carriers).extra;
+      const pick = this.carrierGone.has(state.id) ? null :
+        this.search(state, pose, suit, held, memory, flightReady, avoid, entry, live, undefined, false, carriers).extra;
       if (pick && Math.hypot(pick.first.x - pose.x, pick.first.y - pose.feet) > 96) return pick.first;
+      // At its spot and it is not there: it has been used up. Leaving the
+      // room and coming back puts it, and everything else, back. The verdict
+      // stands until then, or he would turn round as soon as he walked off.
+      if (carriers.length) {
+        this.carrierGone.add(state.id);
+        return real.elsewhere;
+      }
     }
     if (real.complete) return real.first;
     const hidden = this.atlas.layouts.map((_, id) => id).filter((id) => live(id).tiles.includes(HIDDEN));
@@ -524,14 +538,15 @@ export class CourseSectorRoutes {
       if (pick) return pick.first;
     }
     if (cleared(suit)) {
-      // Only the groups the route depends on: leave each in place in turn
-      // and see whether the way to the end survives without lifting it.
+      // Only the blocks the route depends on: leave each in place in turn and
+      // see whether the way to the end survives without lifting it. Block by
+      // block, because the top of a tall column can stay: Mario runs under it.
       const key = this.atlas.layouts.map((_, id) => live(id).tiles.join("")).join("|") + "/" + suit;
       if (this.neededGrabsKey !== key) {
         this.neededGrabsKey = key;
         this.neededGrabs = new Set();
         for (const id of this.atlas.layouts.keys())
-          for (const group of grabGroups(live(id))) {
+          for (const group of [...grabGroups(live(id))].flatMap((g) => [...g].map((cell) => new Set([cell])))) {
             const without = withGrabsLifted(live(id), group);
             if (!this.search(state, pose, suit, held, memory, flightReady, avoid, entry,
                 (other) => (other === id ? without : this.lifted(other))).complete)
@@ -561,6 +576,8 @@ export class CourseSectorRoutes {
     }
     return search(live, this.needed).bump?.first ?? real.first;
   }
+  private carrierGone = new Set<number>();
+  private lastLayout = -1;
   private cleared = new Set<string>();
   private spentBlocks = new Set<string>();
   // Unhit ? blocks with the floor to bump each from.
@@ -739,6 +756,7 @@ export class CourseSectorRoutes {
     // door. After several trips the map is evidently wrong about what lies
     // beyond it, so hand the room to the explorer.
     const handOver = pick && !complete && memory.visits(layouts[state.id].key, pick.first) >= 4;
-    return { complete, bump, extra, first: handOver ? null : pick?.first ?? null };
+    const leave = frontier ?? entryFrontier ?? returnFrontier;
+    return { complete, bump, extra, first: handOver ? null : pick?.first ?? null, elsewhere: leave?.first ?? null };
   }
 }

@@ -20,7 +20,7 @@ import { stageCombat } from "../service/stage-combat.ts";
 import { CLIMBING, stageDistances, stageTile } from "../service/stage-routes.ts";
 import { CourseSectorRoutes, gatePickupCheck, readSectors, reachableShell, shellGateKey } from "./course-sectors.ts";
 import { footingPlatform, runwayEnd, sectorRoute } from "../service/platform-sectors.ts";
-import { StageRouteAdvisor, searchRoom } from "./search-stage.ts";
+import { StageRouteAdvisor, applyMasks, searchRoom } from "./search-stage.ts";
 import { CampaignWitness } from "./campaign-trial.ts";
 import { saveFork } from "./encounter-host.ts";
 import { evidence } from "./fixtures.ts";
@@ -369,9 +369,13 @@ export async function openDirectedCourse(
     // to plan from. B stays held throughout, so a carried shell comes along.
     // Backing up the runway puts Mario on another platform, where the next
     // mapped connection is the walk back. The plan stays for a few decisions.
-    if (edge?.flight) flightTarget = {x: edge.x, y: edge.y, fromX: edge.fromX, turn: history.length};
+    // No takeoff toward a shell wall without the shell.
+    const shellFirst = Boolean(gate && !held);
+    if (shellFirst && !flying) flightTarget = null;
+    else if (edge?.flight) flightTarget = {x: edge.x, y: edge.y, fromX: edge.fromX, turn: history.length};
     else if (flightTarget && (history.length - flightTarget.turn > 6 || flightTarget.room !== undefined)) flightTarget = null;
     const onRunway = Boolean(flightTarget && !ram[0xd8] && Math.abs(flightTarget.fromX - pose.x) < 260);
+    let staleShell = false;
     if (flightTarget && (edge?.flight || flying || onRunway)) {
       if (flying) flightTarget.turn = history.length;
       const t = flightTarget, dir = t.x >= t.fromX ? 128 : 64, back = dir === 128 ? 64 : 128;
@@ -396,9 +400,22 @@ export async function openDirectedCourse(
           const run = Math.min(150, Math.ceil(toTakeoff / 2.3));
           masks = [...Array(run).fill(toward | 2), ...flap(0, Math.floor((176 - run) / 8))];
           text = "Run the runway and take off.";
+          // A stunned Koopa wakes after a while, even in hand. Rehearse the
+          // whole climb before committing: if the shell would not last it,
+          // wait for the Koopa to wake and stomp it again for a fresh one.
+          if (held) {
+            await saveFork(live, probe, p);
+            let q = await applyMasks(probe, masks);
+            for (let n = 0; n < 3; n++) {
+              const r = Buffer.from(q.ram, "base64"), at = position(q);
+              if (!r[0xd8] || r[0xf1] || at.feet <= t.y + 8) break;
+              q = await applyMasks(probe, flap(Math.abs(t.fromX - at.x) > 10 ? (t.fromX >= at.x ? 128 : 64) : 0, 20));
+            }
+            staleShell = !Buffer.from(q.ram, "base64").subarray(0x661, 0x666).includes(4);
+          }
         }
       }
-      byId.set("flight", {kind: "flight", masks, text});
+      if (!staleShell) byId.set("flight", {kind: "flight", masks, text});
     }
     if (advice)
       byId.set("route", {
@@ -569,7 +586,12 @@ export async function openDirectedCourse(
         if (result && (!pickup || result.cost < pickup.cost)) pickup = {...result,id};
       }
     }
-    const routed = byId.has("route") && considered.route.category !== "danger" && !pickup;
+    // A rehearsed step that the forecast says costs a hit is not recommended
+    // while some other move here is rated safe.
+    const routeRisk = risks.route;
+    const routeHurts = routeRisk && (routeRisk.survived < routeRisk.samples || routeRisk.damaged > 0) &&
+      entries.some(([id]) => id !== "route" && considered[id].category === "safe");
+    const routed = byId.has("route") && considered.route.category !== "danger" && !pickup && !routeHurts;
     const waypoint = fixed
       ? {
           name: edge?.action ?? fixed.name,
@@ -661,6 +683,12 @@ export async function openDirectedCourse(
           local = { id, end, prerequisite: usefulShell };
         }
       }
+    }
+    // With no mapped step to weigh it against, a move that collects a
+    // power-up in sight is the one to recommend.
+    if (!fixed && !routed && !pickup) {
+      const power = entries.find(([id, m]) => m.powerupGain && considered[id].category !== "danger");
+      if (power) local = {id: power[0], end: considered[power[0]].end};
     }
     if (flying && byId.has("flight") && considered.flight?.category !== "danger")
       local = {id: "flight", end: considered.flight.end};

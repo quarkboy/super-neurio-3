@@ -95,17 +95,17 @@ A full rerun of all eight worlds at X = 90% with every fix below, ten lives and 
 | 7-8 | Died out near x = 2750 | Same forecast error. | Clears (life 4) |
 | 7-5 | Shuttled between pipes near x = 800 | The map read hidden coin blocks as open air, allowed low hops and walk-offs to travel as far as a full jump, and the motor could not lift grab blocks. Both time-ups came from repeating the same dead ends. | Clears (life 1, 302 decisions, 19,198 of about 22,600 frames on the clock) |
 | 7-9 | Cleared once in 657 decisions, then not in 700 | The platform map was missing three links of the girder maze, so the explorer had to find them physically. | Clears (life 2, 573 decisions). Life 1 runs out its clock near the start. |
-| 8-fort-1 | Used one door about 330 times | The map had one layout and no door links, no goal, no P-switch doors, and nothing sent Mario for a power-up. Small Mario cannot pass the brick walls that split both layouts. | Clears (life 1, 310 decisions) |
+| 8-fort-1 | Used one door about 330 times | The map had one layout and no door links, no goal, no P-switch doors, and nothing sent Mario for a power-up. Small Mario cannot pass the brick walls that split both layouts. | Clears; life 1 in 310 and 392 decisions in two runs, life 4 in 1,742 in a third where an early mushroom was missed |
 | 6-2 | Lost all ten lives at (652, 352) | While Mario rode a cloud lift, the scroll target was taken from the wall top beside him as if he already stood on it, so hopping onto that wall read as moving away and dropping to the floor read as progress. | Clears (life 4, 220 decisions) |
+| 6-5 | Cycled through the pipes | Needs a leaf, a runway cleared of grab blocks, a fresh Koopa shell carried up a 304 px shaft in flight, the shell kicked from the ledge to clear two Nippers and one brick, and a tail swipe for the other brick. None of that was planned. | Clears (life 1, 314 decisions, 19,402 frames) |
 | 5-tower-up | Stuck in a pipe loop | Went back down the arrival pipe instead of searching for the unused exit, then had no way to use the vine in the sky room. | Clears (life 1) |
 
 ### Still open
 
-Seven courses do not clear. 7-2, 5-tower-up, 7-5, 7-9, 8-fort-1 and 6-2 were fixed after the rerun above. 6-2 and 6-5 are optional for finishing World 6.
+Six courses do not clear. 7-2, 5-tower-up, 7-5, 7-9, 8-fort-1, 6-2 and 6-5 were fixed after the rerun above. 6-2 and 6-5 are optional for finishing World 6.
 
 | Stage | What happens | What it appears to need |
 |---|---|---|
-| 6-5 | Gets the leaf, lifts the grab column off the runway, plans the flight and goes for the green Koopa’s shell before takeoff. It has reached the top of the shaft without the shell but not yet with it: one life ran out its clock after about 55 decisions shuttling around the grab column, then took damage approaching the Koopa and lost the leaf. Optional for World 6. | Execution, not planning. Lifting the upper blocks of a three-high grab column is slow, and the approach to the Koopa takes hits. Whether a shell released from the ledge breaks one or both bricks of the exit chamber is still to be seen; a hop-and-swipe move is there for a remaining upper brick. |
 | 7-1, 7-6 | Vertical rooms; 7-6 has screen wrap. | Not examined. |
 | 7-4 | Dies out in its second, underwater room. | Not examined. |
 | 7-7 | Loops near x = 1850. | Not examined; this stage is known for needing a star run. |
@@ -146,6 +146,9 @@ Seven courses do not clear. 7-2, 5-tower-up, 7-5, 7-9, 8-fort-1 and 6-2 were fix
 - **Stationary enemies.** A cell held by a Nipper that stays put (object $33) is closed to Mario in the map and open to a kicked shell. The floor under it is still footing, reached by a shell-only step, which is where the shell gets kicked from. The cell opens once its spot has been on screen with the enemy gone. A new life puts enemies, switches and ? blocks back.
 - **Tail reach.** A tail swipe breaks bricks beside Mario, not ones he is falling past.
 - **Shell carriers from the object list.** A layout whose object list places a Koopa or Buzzy Beetle counts as having a shell to be had, seen or not. When the route needs a shell and no carrier has been seen, Mario first goes to where the level places one.
+- **A shell that will last.** A stunned Koopa wakes after a while, even in hand. Before the run-up with a shell, the director rehearses the whole climb on the private emulator and withholds the flight if the shell is not still held at the end; Mario then stomps the Koopa again for a fresh one. No takeoff toward a shell wall happens without a shell. If the carrier is not at its spot, Mario leaves the room and comes back, which restores it, and that verdict stands until he does.
+- **Steps that cost a hit.** The explorer discards a rehearsed step that ends in a smaller form, and the director does not recommend one while another move is rated safe. With no mapped step to weigh against, a move that collects a visible power-up is the recommendation.
+- **Grab blocks one at a time.** The check for which grab blocks a route depends on is per block: the top of a tall column can stay, since big Mario runs under it.
 - **Dying on a mapped connection** makes it expensive for the next 300 decisions, so the next life goes another way if the map has one.
 - **Giant Land exit pipe.** The sideways exit in World 4 uses its own tiles and is now recognized. [Portals](../service/course-motor.ts)
 - **Autoscroll.** Three changes: heading for a drop-off edge counts as lining up the takeoff while Mario stands directly above the lower deck; a “back up, then take a running jump” move exists for ledges higher than a standing jump; and when the quick menu’s best suggestion only holds position, the full planner is used if it can offer a rehearsed route through the scrolling room. [Scroll goals](../scripts/course-goals.ts) · [Quick menu](../scripts/course-decision-menu.ts) · [Verified planner](../scripts/verified-course.ts)

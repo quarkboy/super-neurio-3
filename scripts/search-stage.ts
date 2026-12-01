@@ -231,6 +231,8 @@ export async function searchRoom(host, start, columns: number, target: StageTarg
       const move = options[i];
       const prize = initialInventory !== null && inventory(v.cart) > initialInventory && !Buffer.from(packet.ram,"base64")[0xf1];
       if (v.dead && !prize && !(mapExit && move.name.startsWith("enter") && !Buffer.from(packet.ram, "base64")[0x70a])) continue;
+      // A rehearsal that takes a hit on the way is not a route worth offering.
+      if (!prize && v.suit < s.suit) continue;
       const change = roomKey(packet) !== origin;
       const warp = move.name.startsWith("enter") && packet.path?.some(([x, y], i, path) =>
         i > 0 && (Math.abs(x - path[i - 1][0]) > 32 || Math.abs(y - path[i - 1][1]) > 32));

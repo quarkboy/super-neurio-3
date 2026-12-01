@@ -15,6 +15,7 @@ import {
   usedSuspendedDoor,
   verticalStageRoom,
   swimManeuvers,
+  overheadPipeInputs,
 } from "../service/course-motor.ts";
 import { stageCombat } from "../service/stage-combat.ts";
 import { CLIMBING, stageDistances, stageTile } from "../service/stage-routes.ts";
@@ -55,6 +56,35 @@ function verticalChoices(p) {
     { kind: "enter below", masks: hold(32, 32) },
     { kind: "enter above", masks: [0, ...hold(17, 36)] },
   ];
+  // The map now plans these rooms too, so the menu needs the same range of
+  // runs and jumps the explorer rehearses with.
+  for (const [dir, side] of [[128, "right"], [64, "left"]] as const) {
+    for (const n of [12, 36]) moves.push({ kind: "run " + side, masks: hold(dir | 2, n) });
+    moves.push({ kind: "hop " + side, masks: [...hold(dir | 3, 18), ...hold(dir, 14)] });
+    for (const n of [13, 28, 48])
+      moves.push({ kind: "jump " + side, masks: [dir | 2, ...hold(dir | 3, n), ...hold(dir | 2, Math.max(0, 52 - n))] });
+    moves.push({ kind: "running jump " + side, masks: [...hold(dir | 2, 12), ...hold(dir | 3, 31), ...hold(dir | 2, 14)] });
+    moves.push({ kind: "jump " + side + ", then back", masks: [dir | 2, ...hold(dir | 3, 16), ...hold((192 ^ dir) | 3, 24), ...hold(0, 10)] });
+  }
+  moves.push({ kind: "jump up", masks: [2, ...hold(3, 32), ...hold(2, 24)] });
+  // Line up with a nearby pipe mouth before pressing into it, as the
+  // horizontal menu does.
+  const at = position(p);
+  for (const pipe of verticalStageRoom(p).portals) {
+    if (!pipe.name.endsWith("pipe") || Math.abs(pipe.x - at.x) > 82 || Math.abs(pipe.y - at.feet) > 128) continue;
+    const dir = pipe.x > at.x ? 128 : 64;
+    if (pipe.name === "side pipe") {
+      moves.push({ kind: "enter side pipe", masks: hold(dir, 72) });
+      continue;
+    }
+    for (const n of [4, 12, 24]) {
+      if (pipe.y + 20 < at.feet) {
+        moves.push({ kind: "enter overhead pipe", masks: overheadPipeInputs(dir, n) });
+        moves.push({ kind: "enter overhead pipe", masks: [0, ...hold(dir | 17, n), ...hold(17, 40), ...hold(16, 45)] });
+      } else moves.push({ kind: "enter down", masks: [...hold(dir | 32, n), ...hold(32, 60)] });
+    }
+    if (pipe.y + 20 < at.feet) moves.push({ kind: "enter overhead pipe", masks: [0, ...hold(17, 90)] });
+  }
   const r = Buffer.from(p.ram, "base64");
   moves.push(...evasiveJumps(r));
   if (r[0x575])

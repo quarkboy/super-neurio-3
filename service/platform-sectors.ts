@@ -2,7 +2,7 @@ import { stageTile } from "./stage-routes.ts";
 
 // Immutable cache format. Each edge is tagged for every form that can use it.
 // Suits with the same body size share the flood fill and motion samples.
-export const sectorVersion = 23;
+export const sectorVersion = 24;
 const AIR = 0,
   LEDGE = 1,
   SOLID = 2,
@@ -55,6 +55,9 @@ export type SectorData = {
   rows: number;
   tiles: number[];
   layers: Layer[];
+  // A vertical room has no side walls of its own: walking off one side
+  // comes back on at the other.
+  wrap?: boolean;
 };
 
 export function tileMaterials(
@@ -108,6 +111,7 @@ function formViews(edges: Edge[], height: number) {
   );
 }
 function at(d: SectorData, c: number, r: number) {
+  if (d.wrap) c = ((c % d.cols) + d.cols) % d.cols;
   if (c < 0 || c >= d.cols || r >= d.rows) return SOLID;
   return r < 0 ? AIR : d.tiles[r * d.cols + c];
 }
@@ -349,7 +353,7 @@ function connections(
                 blocked = true;
                 break;
               }
-              const cell = row * d.cols + col;
+              const cell = row * d.cols + (d.wrap ? ((col % d.cols) + d.cols) % d.cols : col);
               if (bricks.has(cell)) continue;
               bricks.add(cell);
               if (tile === GRAB) {
@@ -423,19 +427,33 @@ function connections(
   }
   return [...best.values()];
 }
+// Connections from a to b, including across the wrap: b is also tried one
+// room-width to either side, and a landing there is brought back in range.
+function links(d: SectorData, layer: Layer, a: Platform, b: Platform): Edge[] {
+  const direct = connections(d, layer, a, b);
+  if (!d.wrap) return direct;
+  const width = d.cols * 16;
+  for (const shift of [-width, width]) {
+    const moved = { ...b, left: b.left + shift, right: b.right + shift };
+    for (const e of connections(d, layer, a, moved)) direct.push({ ...e, x: ((e.x % width) + width) % width });
+  }
+  return direct;
+}
+
 export function buildSectors(
   cols: number,
   rows: number,
   tiles: number[],
+  wrap = false,
 ): SectorData {
-  const d: SectorData = { cols, rows, tiles, layers: [] };
+  const d: SectorData = { cols, rows, tiles, layers: [], ...(wrap && { wrap }) };
   for (const height of [16, 28]) {
     const layer: Layer = { height, platforms: [], edges: {}, views: {} };
     for (let r = 0; r < rows; r++)
       layer.platforms.push(...standingRow(d, r, height));
     for (const a of layer.platforms) {
       layer.edges[a.id] = layer.platforms.flatMap((b) =>
-        connections(d, layer, a, b),
+        links(d, layer, a, b),
       );
       layer.views[a.id] = formViews(layer.edges[a.id], height);
     }
@@ -480,7 +498,7 @@ export function repairSectors(
     for (const a of platforms) {
       if (!oldIds.has(a.id)) {
         layer.edges[a.id] = platforms.flatMap((b) =>
-          connections(d, layer, a, b),
+          links(d, layer, a, b),
         );
         continue;
       }
@@ -514,7 +532,7 @@ export function repairSectors(
       const targets = new Set(recalc.map((b) => b.id));
       layer.edges[a.id] = oldEdges
         .filter((e) => newIds.has(e.to) && !targets.has(e.to))
-        .concat(recalc.flatMap((b) => connections(d, layer, a, b)));
+        .concat(recalc.flatMap((b) => links(d, layer, a, b)));
     }
     for (const a of platforms)
       layer.views[a.id] =
@@ -665,6 +683,9 @@ export function runwayEnd(layer: Layer, start: Platform, heading: 1 | -1) {
 // distance even though the entire floor belongs to one sector. Euclidean
 // distance to the target is a lower bound on walking and airborne travel.
 export const avoidCost = 3000;
+// Horizontal distance, the short way round where the room wraps.
+const across = (d: SectorData, dx: number) =>
+  d.wrap ? Math.min(Math.abs(dx), d.cols * 16 - Math.abs(dx)) : Math.abs(dx);
 export function sectorRoute(
   d: SectorData,
   from: Point,
@@ -739,7 +760,7 @@ export function sectorRoute(
         g,
         first: n.first ?? e,
         gate: n.gate ?? (e.shell ? e : null),
-        f: g + Math.hypot(target.x - e.x, target.feet - e.y),
+        f: g + Math.hypot(across(d, target.x - e.x), target.feet - e.y),
       });
     }
   }

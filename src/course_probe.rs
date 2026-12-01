@@ -1508,7 +1508,10 @@ pub fn verify_totals() -> (usize, usize) {
 // Ask the retail loader to expand the linked layout and generic exit in
 // isolated machines. These are potential rooms; discovery is not reachability.
 fn load_layout(d: &Fork, junction: u8) -> Result<Option<Fork>, String> {
-    if junction == 3 && !(0x8000..0xc000).contains(&coord(d, 0x7dfe, 0x7dff)) {
+    // The alternate-level pointer is the usual sign that a door leads
+    // somewhere. A level with a junction table can also take a door without
+    // one; the load below still has to show a real change of layout.
+    if junction == 3 && !(0x8000..0xc000).contains(&coord(d, 0x7dfe, 0x7dff)) && d.bus().peek(0x375) == 0 {
         return Ok(None);
     }
     let mut fork = d.clone();

@@ -217,7 +217,7 @@ export async function prepareSectors(
       key: room.key,
       selector: selector(cart),
       vertical,
-      graph: buildSectors(cols, rows, tiles),
+      graph: buildSectors(cols, rows, tiles, vertical),
       portals,
       ...(card ? { card: { x: card.x, feet: card.y } } : {}),
       ...(boss ? { boss: { x: boss.x, feet: boss.y + 8 } } : {}),
@@ -341,7 +341,24 @@ export class CourseSectorRoutes {
     let matching = this.atlas.layouts
       .map((layout, id) => ({ layout, id }))
       .filter((v) => v.layout.key === key);
-    if (!matching.length) return null;
+    if (!matching.length) {
+      // A room the offline extraction could not reach, such as one behind a
+      // door it had no way to open. Map it from the live game the first time
+      // Mario stands in it; its exits are learned as he uses them.
+      const room = fixedRoom(p), vertical = !!room.verticalRows;
+      const cols = room.width / 16, rows = room.verticalRows || 27;
+      const tiles = tileMaterials(cart, cols, rows, vertical, Number(key.split("/")[0]));
+      const card = room.landmarks.find((t) => t.name === "goal card");
+      const boss = room.landmarks.find((t) => ["Boom Boom", "Koopaling", "Bowser"].includes(t.name));
+      this.atlas.layouts.push({
+        key, selector: selector(cart), vertical,
+        graph: buildSectors(cols, rows, tiles, vertical),
+        portals: room.portals.map(({ dormant, ...t }) => ({ ...t, usable: !t.hidden && hasDoorFooting(t, cart, vertical) })),
+        ...(card ? { card: { x: card.x, feet: card.y } } : {}),
+        ...(boss ? { boss: { x: boss.x, feet: boss.y + 8 } } : {}),
+      });
+      matching = [{ layout: this.atlas.layouts.at(-1)!, id: this.atlas.layouts.length - 1 }];
+    }
     if (matching.length > 1) {
       const tag = selector(cart),
         exact = matching.filter((v) => v.layout.selector === tag);

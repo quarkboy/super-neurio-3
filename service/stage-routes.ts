@@ -263,9 +263,13 @@ export function stageDistances(cart: Buffer, columns: number, target: StageTarge
     const i = queue[n];
     queued[i] = 0;
     for (const delta of [-1, 1, -columns, columns]) {
-      const j = i + delta;
-      if ((delta === -1 && i % columns === 0) || (delta === 1 && j % columns === 0) ||
-          j < 0 || j >= size || !weights[j]) continue;
+      let j = i + delta;
+      // A vertical room wraps: off one side is on at the other.
+      const offLeft = delta === -1 && i % columns === 0, offRight = delta === 1 && j % columns === 0;
+      if (verticalRows && offLeft) j = i + columns - 1;
+      else if (verticalRows && offRight) j = i - columns + 1;
+      else if (offLeft || offRight) continue;
+      if (j < 0 || j >= size || !weights[j]) continue;
       const cost = distances[i] + weights[j] + (delta === columns ? 3 : 0);
       if (cost >= distances[j]) continue;
       distances[j] = cost;

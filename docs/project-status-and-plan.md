@@ -81,6 +81,23 @@ A full rerun of all eight worlds at X = 90% with every fix below, ten lives and 
 
 “Stuck” means the stage hit the decision cap. “Died out” means all ten lives were lost. 7-9 cleared in the first survey on its third life after 657 decisions, so here it is stopped by the lower cap. 6-7 clears only on its tenth life. [Results](../run/mock-full4)
 
+### Latest full run
+
+All eight worlds at X = 90% on commit `c664075`, ten lives and a 2,000-decision cap per stage, the eight worlds run side by side. It clears 101 of 107 courses, 86 of them on the first life, and 173 of all 202 stages including bonus houses and map pipes (143 in the run above).
+
+| World | Courses cleared | On the first life | Deaths | Not cleared |
+|---|---|---|---|---|
+| 1 | 10 of 10 | 10 | 0 | — |
+| 2 | 12 of 12 | 9 | 3 | — |
+| 3 | 14 of 14 | 14 | 0 | — |
+| 4 | 12 of 12 | 10 | 3 | — |
+| 5 | 17 of 17 | 17 | 0 | — |
+| 6 | 17 of 17 | 13 | 14 | — |
+| 7 | 9 of 14 | 6 | 36 | 7-1, 7-4, 7-6, 7-7, fortress 1 |
+| 8 | 10 of 11 | 7 | 11 | Bowser’s castle |
+
+Nineteen map-pipe connector rooms clear that never did before, from the pipe-mouth and entry-pipe fixes. One connector, 6-pipe-4-128, cleared before and now does not. Some stages clear on a later life than before: 4-fort-1 (life 3), 6-fort-2 (life 4), 8-fort-1 (life 4). The higher cap matters: 6-7, 7-9 and 8-fort-1 each need more than 600 decisions. [Results](../run/mock-full6)
+
 ### What was wrong in the first survey
 
 | Stage | First survey | Cause | Now |

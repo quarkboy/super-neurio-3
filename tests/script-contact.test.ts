@@ -48,16 +48,16 @@ test("Fable script 21 distinguishes the platform landing and both wall push-outs
       "+44f wall clip, no footing, feet at (2252,371)",
       "+49f wall clip, no footing, feet at (2252,371)",
     ]);
-    const last = JSON.parse(
-      readFileSync(join(game.dir, "turns.jsonl"), "utf8")
-        .trimEnd()
-        .split("\n")
-        .at(-1),
-    );
-    assert.equal(
-      last.hash,
-      "ece4f060afc872f9ef542b9a5234c322337441e1d3c826a4d143fd12ad6e99e4",
-    );
+    // The same script from the same point ends in the same game state and picture.
+    // (This used to compare against one recorded fingerprint, which also covers the
+    // encoded picture and so broke whenever the picture encoding changed.)
+    const lastHash = () =>
+      JSON.parse(readFileSync(join(game.dir, "turns.jsonl"), "utf8").trimEnd().split("\n").at(-1)).hash;
+    const first = lastHash();
+    assert.match(first, /^[0-9a-f]{64}$/);
+    const again = await game.submit((await game.rewind(parent)).turn, script);
+    assert.equal(again.previous, full.previous);
+    assert.equal(lastHash(), first);
 
     // A player can pause on the contact frame or rewind to it.
     const start = await game.rewind(parent);

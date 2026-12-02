@@ -1,0 +1,168 @@
+# Super Neurio 3
+
+An integration that lets [Neuro-sama](https://www.twitch.tv/vedal987), or any AI that speaks the [Neuro SDK](https://github.com/VedalAI/neuro-sdk), play Super Mario Bros. 3 on a real NES emulator, with a browser window built for streaming it.
+
+The AI does not press buttons. At each decision the game pauses, the integration tries out a set of moves on copies of the game, and the AI picks one from a numbered list: "3. Long jump right → lands at (2296,368), 61 frames, safe". The integration then plays that move with ordinary controller input. On the world map the AI chooses where to go and which items to use.
+
+> **You need your own copy of the game.** No ROM, no Nintendo code and no game graphics are in this repository. This is an unofficial fan project, not affiliated with or endorsed by Nintendo or by Vedal.
+
+## What it does
+
+- **Plays one continuous game.** From power-on through the title screen, the world map and each stage, with the game's own lives, power-ups, items and game overs.
+- **Streams it without visible pauses.** The game runs ahead as fast as it can and waits for each decision. The window plays the result back from a buffer at a steady speed, slows down smoothly when the buffer runs low, and keeps the sound at its normal pitch.
+- **Shows the thinking.** The window draws every move on offer over the game picture, highlights the one chosen, and lists the menu and goals beside it.
+- **Runs without an AI.** A built-in mock player picks from the same menus, for testing and for trying it out.
+
+## How far it gets
+
+This is a research prototype. Expect rough edges.
+
+- With the mock player choosing the suggested move 90% of the time and ten lives per stage, 105 of the game's 107 courses clear when each is started from its entrance.
+- Played as one continuous game, the mock has cleared all of World 1 and gone on into World 2.
+- Play with a live model through the SDK works for stages and the map, but has had far less testing than the mock.
+- Worlds 3 to 8 have not been played as a continuous game. Map features such as rocks, drawbridges and the canoe may not be handled. The Warp Whistle is not supported.
+
+## What you need
+
+- **Linux.** It is developed on Fedora under WSL2. Other systems are untested.
+- **Rust**, a recent stable toolchain (the code uses the 2024 edition), and **Git**.
+- **SDL2 development libraries**: `SDL2-devel` on Fedora, `libsdl2-dev` on Debian and Ubuntu.
+- **Node.js 22.18 or newer**, with npm. The scripts are TypeScript run directly by Node.
+- **A browser** for the window.
+- **Your own Super Mario Bros. 3 ROM**: the US release, revision PRG1 ("Rev A"), as an iNES `.nes` file. The integration reads the game's memory at addresses specific to that revision and refuses any other. The SHA-256 of the file's contents after the 16-byte header is `959fdd32c71735d6fb2bd16a646d39f4ee65623273dd035e6a968e991bd13ef8`.
+- **Optionally, something that speaks the Neuro SDK.** See [Playing with an AI](#playing-with-an-ai).
+
+## Setting up
+
+```sh
+git clone https://github.com/quarkboy/super-neurio-3.git
+cd super-neurio-3
+mkdir -p roms && cp /path/to/your/game.nes roms/     # or set ROM_PATH in .env
+(umask 077 && cp -n .env.example .env)
+bash scripts/setup.sh
+```
+
+The setup script downloads the [TetaNES](https://github.com/lukexor/tetanes) emulator core at a pinned commit, applies this project's patches to it, builds the game host, installs the Node dependencies and plays a short check on your ROM. Run it again after pulling changes.
+
+Then run the tests:
+
+```sh
+npm test
+```
+
+## Running it
+
+```sh
+npm run gary:campaign -- --mock
+```
+
+Open <http://127.0.0.1:4183/>. The game waits at the title screen. In the panel beside the picture:
+
+- **Who plays**: the mock player or the Neuro SDK.
+- **Starting world** and **starting lives**.
+- **Start game** begins. **Full reset** throws the game away and returns to the title screen.
+- **Enable sound**, at the top right, turns on the game's audio.
+
+The first time a stage is entered its layout is analysed and cached under `run/`, which takes a few seconds.
+
+The panel also has two folded sections:
+
+- **On-screen annotations**: turn the move paths, move numbers, goal arrow and waiting message on or off.
+- **Timing**: the playback speed, how far it may slow down, the buffer levels, and what to do when the stream is about to pause for a decision (wait, or make a move automatically).
+
+For a streaming tool such as OBS, add the page as a browser source. `?sound` in the address turns sound on without a click, and `?hide=numbers,arrow` hides annotations.
+
+Useful options, after `--`:
+
+| Option | Meaning |
+|---|---|
+| `--mock` | Start with the mock player selected |
+| `--sdk=ws://host:port` | The Neuro SDK address the panel starts with |
+| `--world=3 --lives=9` | Starting world and lives |
+| `--stream=0.5` | Playback speed; 1 is real time |
+| `--think-ms=1500-4000` | How long the mock takes over each decision, to imitate a model |
+| `--start` | Begin at once, without the Start button |
+| `--no-stream` | No window; play as fast as possible and print the results |
+
+The top of [scripts/gary-campaign.ts](scripts/gary-campaign.ts) lists the rest.
+
+## Playing with an AI
+
+The integration is a Neuro SDK *game*: it connects to a WebSocket server that speaks the SDK and offers it actions. Any such server will do:
+
+- **Neuro-sama herself**, if you have access.
+- **[Gary](https://github.com/Govorunb/gary)**, a desktop app that puts a language model of your choice behind the SDK. The project was developed against it.
+- **Randy** and the other test tools in the [Neuro SDK repository](https://github.com/VedalAI/neuro-sdk).
+
+Set the address in `.env` as `NEURO_SDK_WS_URL`, or type it into the window's panel, choose **Neuro SDK** under "Who plays", and press Start.
+
+### What the AI is offered
+
+On the world map, four actions are registered:
+
+| Action | Parameters | Does |
+|---|---|---|
+| `mario_list_items` | none | Lists what Mario carries, numbered, with what each item does |
+| `mario_use_item` | `item` (number) | Uses that item |
+| `mario_list_places` | none | Lists the places Mario can walk to and enter, numbered |
+| `mario_go_to` | `place` (number) | Walks there and enters; ends the map turn |
+
+Inside a stage, one:
+
+| Action | Parameters | Does |
+|---|---|---|
+| `mario_move` | `decision`, `number` | Makes move `number` from the list given for that `decision` |
+
+Each stage decision is an action force whose state gives a decision number, Mario's condition, a short-term goal, what is nearby and the numbered moves. Things that happen are sent as context messages: enemies stomped, power-ups, hits, lost lives, cleared stages, and the airship flying off.
+
+The integration follows the SDK's [best practices](https://github.com/VedalAI/neuro-sdk/blob/main/API/BEST_PRACTICES.md): one connection, action sets that change only between the map and a stage, every action answered, and each answer sent before the game acts on it.
+
+## How it works
+
+```
+ browser window  ◄── frames, sound, menus ──  stream server ◄──┐
+                                                                │
+ Neuro SDK server ◄── actions, forces, context ──►  campaign runner ──► game host (Rust)
+ (Neuro, Gary, …)                                   director + explorer        │
+                                                                          NES emulator
+```
+
+- **Game host** ([src/](src/)): a Rust program around the TetaNES core. It plays the real game one frame at a time, saves and restores states, and runs many short "what if" plays on copies of the game. A second, logic-only core runs those forecasts much faster than the full emulator.
+- **Level maps** ([service/platform-sectors.ts](service/platform-sectors.ts), [scripts/course-sectors.ts](scripts/course-sectors.ts)): each stage's tiles are read from the game and turned into a graph of platforms and the jumps between them, for route finding.
+- **Director and explorer** ([scripts/directed-course.ts](scripts/directed-course.ts), [scripts/course-decision-menu.ts](scripts/course-decision-menu.ts)): at each decision they find a route, try candidate moves in the emulator, and build the numbered menu with what each move is forecast to do.
+- **Campaign runner** ([scripts/campaign-play.ts](scripts/campaign-play.ts), [scripts/campaign-map.ts](scripts/campaign-map.ts)): plays the whole game in order, including the world map, items and the airship chase.
+- **SDK side** ([scripts/gary-link.ts](scripts/gary-link.ts), [scripts/gary-map.ts](scripts/gary-map.ts), [scripts/gary-level.ts](scripts/gary-level.ts)): the connection and the actions listed above.
+- **Stream** ([scripts/stream-watch.ts](scripts/stream-watch.ts), [web/stream-watch.html](web/stream-watch.html), [service/time-stretch.ts](service/time-stretch.ts)): the buffer, the pacing, the pitch-preserving slow-down and the page.
+
+"Gary" appears in many file and command names because the local Gary app stood in for Neuro during development.
+
+## More to read
+
+- [Project status and plan](docs/project-status-and-plan.md): what works, measured results, and the details of continuous play and the stream.
+- [Developer guide](docs/developer-guide.md): the single-stage runners, replays, profiling, and the earlier prototypes.
+- [docs/experiments/](docs/experiments/): write-ups of individual experiments.
+
+Other commands you may want:
+
+| Command | Does |
+|---|---|
+| `npm run gary:mock -- --world=1` | The mock plays every stage of a world, each from its own entrance, and prints a scorecard |
+| `npm run gary:regress` | A one-minute check of eight stages against a recorded baseline |
+| `npm run gary:course -- --stage=1-1 --stream=0.5` | One stage with an AI, using the older single-stage runner |
+
+## Tests
+
+`npm test` runs everything. More than half of the test files need your ROM and the built game host; the rest run without either.
+
+## Credits
+
+- [TetaNES](https://github.com/lukexor/tetanes) by Luke Petherbridge, the NES emulator core (MIT or Apache-2.0). It is downloaded at setup, not included here; this repository carries small patches to it in [scripts/](scripts/).
+- [Neuro SDK](https://github.com/VedalAI/neuro-sdk) by Vedal AI.
+- [Gary](https://github.com/Govorunb/gary) by Govorunb.
+- Captain Southbird's annotated disassembly of Super Mario Bros. 3, the reference for the memory addresses and map tables this integration reads.
+
+## Licence and legal
+
+This project's own code is released under the [MIT licence](LICENSE). The emulator core it downloads at setup, TetaNES, has its own licence (MIT or Apache-2.0).
+
+Super Mario Bros. 3 and Mario are trademarks of Nintendo. Neuro-sama is the creation of Vedal. This project contains none of Nintendo's code or art and requires a legally obtained copy of the game.

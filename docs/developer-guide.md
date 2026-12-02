@@ -1,6 +1,8 @@
-# Neuro plays Super Mario Bros. 3
+# Developer guide
 
-A local NES integration for Neuro-sama. In the current prototype, Gary chooses each maneuver and a deterministic motor performs it with NES controller input. GLM 5.3 cleared five of nine World 1 encounters in one comparable trial. A later airship clear brought the total demonstrated across configurations to six. [Current project status and plan](docs/project-status-and-plan.md)
+This is the working guide to the older runners and tools: single-stage play with Gary, the script workbench, the first prototypes, profiling and replays. For what the project is and how to run the current game, start with the [README](../README.md). Links into `run/` point at local recordings, which are not part of the repository.
+
+A local NES integration for Neuro-sama. In the current prototype, Gary chooses each maneuver and a deterministic motor performs it with NES controller input. GLM 5.3 cleared five of nine World 1 encounters in one comparable trial. A later airship clear brought the total demonstrated across configurations to six. [Current project status and plan](project-status-and-plan.md)
 
 ## Play a course with Gary and the explorer
 
@@ -70,17 +72,17 @@ The first six candidates depend on Mario's footing. The director prioritizes a p
 
 For this search, a verified move survives every sampled trajectory without damage and has a tested continuation, reaction window, or objective result. Autoscroll progress means achieving an objective or advancing the camera for a move of at least 20 frames with support at the endpoint and no forecast neutral damage or death in the next 18 frames. Ranking favors reaction time and space ahead of Mario. A coast stops early if Mario leaves his footing. Jumps can carry through a steering change to touchdown.
 
-Run `node scripts/report-course-search.ts <run-directory>` to inspect decisions, four-frame-or-shorter inputs, menu times, the number of first groups that found a verified or progressing move, and how often the director widened its search. The per-move counts are grouped by starting footing. They describe the candidates actually tested during that run. The full turn log includes the sampled outcomes used for each group. [1-4 and 3-6 measurements and replays](docs/experiments/autoscroll-menu.md)
+Run `node scripts/report-course-search.ts <run-directory>` to inspect decisions, four-frame-or-shorter inputs, menu times, the number of first groups that found a verified or progressing move, and how often the director widened its search. The per-move counts are grouped by starting footing. They describe the candidates actually tested during that run. The full turn log includes the sampled outcomes used for each group. [1-4 and 3-6 measurements and replays](experiments/autoscroll-menu.md)
 
 ### Historical World 1–3 results
 
-The one-life deadline campaign recorded both menu modes for 66 stages. Of the 36 play courses, Gary cleared 14 with full context and 11 with compact context. Both 1-4 attempts ended in death on decision 7. All 2,529 local sends met 200 ms. Seven of 1,720 measured SDK receipts exceeded it. The autonomous explorer separately cleared all 36 play courses. The menu-readiness replay can supply archived inputs missing from a new menu, so its measurements apply to the recorded trajectory. [Gary scorecard](run/gary-menu-validation/report.md) · [Explorer clear records](docs/experiments/stage-objectives.md)
+The one-life deadline campaign recorded both menu modes for 66 stages. Of the 36 play courses, Gary cleared 14 with full context and 11 with compact context. Both 1-4 attempts ended in death on decision 7. All 2,529 local sends met 200 ms. Seven of 1,720 measured SDK receipts exceeded it. The autonomous explorer separately cleared all 36 play courses. The menu-readiness replay can supply archived inputs missing from a new menu, so its measurements apply to the recorded trajectory. [Gary scorecard](../run/gary-menu-validation/report.md) · [Explorer clear records](experiments/stage-objectives.md)
 
 ## Play by writing scripts
 
-The earlier scripted platformer workbench gives the player a paused text view and lets her write short button scripts, rewind and watch her attempts. Codex cleared all of World 1-1 this way and replayed the 23 winning scripts continuously through the card award and map return. [Watch or reproduce the clear](docs/experiments/scripted-course.md) · [Experiment plan](docs/scripted-platformer-plan.md)
+The earlier scripted platformer workbench gives the player a paused text view and lets her write short button scripts, rewind and watch her attempts. Codex cleared all of World 1-1 this way and replayed the 23 winning scripts continuously through the card award and map return. [Watch or reproduce the clear](experiments/scripted-course.md) · [Experiment plan](scripted-platformer-plan.md)
 
-Gary with Gemini 4 Neon cleared 1-1 over the Neuro Game SDK, and Codex cleared 1-2 with the same scripting interface. Use `npm run gary:live` with the dedicated local Gary profile to watch a fresh attempt. [Replays, transcripts and setup](docs/experiments/scripted-transfer-gary.md)
+Gary with Gemini 4 Neon cleared 1-1 over the Neuro Game SDK, and Codex cleared 1-2 with the same scripting interface. Use `npm run gary:live` with the dedicated local Gary profile to watch a fresh attempt. [Replays, transcripts and setup](experiments/scripted-transfer-gary.md)
 
 After the local ROM and native host are set up, run `npm run platformer` in Fedora WSL. The workbench starts paused at the 1-1 entrance and prints a text map, speeds and visible actors. Enter one call per line and submit with `:run`. For example:
 
@@ -92,19 +94,19 @@ wait(4)
 
 Use `:rewind 0` to restore the entrance or choose another printed checkpoint. A syntax error leaves the same turn open for a corrected submission. Add `-- --forgiving` to normalize button case, curly quotes and a missing trailing parenthesis. Each session writes a private journal and a standalone `replay.html` to the directory printed at startup. Select an attempt to watch its path from the entrance, including the script lines and applied buttons.
 
-The first trial ends on death or on landing at least 24 pixels past the original Goomba. Codex produced both a stomp and a live bypass after rewinding to frame 48. Reproduce the attempts with `npm run platformer < docs/experiments/scripted-goomba.txt`. [Stand-in transcript](docs/experiments/scripted-goomba.txt)
+The first trial ends on death or on landing at least 24 pixels past the original Goomba. Codex produced both a stomp and a live bypass after rewinding to frame 48. Reproduce the attempts with `npm run platformer < docs/experiments/scripted-goomba.txt`. [Stand-in transcript](experiments/scripted-goomba.txt)
 
-Try a matched observation checkpoint with `npm run platformer -- --encounter=pipe --variant=B --format=numeric`. Encounters are `goomba`, `pipe` and `gap`, each with starts `A` and `B`. Choose `numeric` for actor distances, surface spans and elevations, or `map` to include the tile grid. [Twelve-trial comparison, scripts and replays](docs/experiments/script-observation-study.md)
+Try a matched observation checkpoint with `npm run platformer -- --encounter=pipe --variant=B --format=numeric`. Encounters are `goomba`, `pipe` and `gap`, each with starts `A` and `B`. Choose `numeric` for actor distances, surface spans and elevations, or `map` to include the tile grid. [Twelve-trial comparison, scripts and replays](experiments/script-observation-study.md)
 
-To play with fixed-length turns, add `--cadence=fixed60` after the npm `--` separator. Each script must request exactly 60 frames. The default lets the player choose 1–300 frames. [Turn-length comparison, blind repeat-jump baseline and syntax-repair trials](docs/experiments/script-turn-study.md)
+To play with fixed-length turns, add `--cadence=fixed60` after the npm `--` separator. Each script must request exactly 60 frames. The default lets the player choose 1–300 frames. [Turn-length comparison, blind repeat-jump baseline and syntax-repair trials](experiments/script-turn-study.md)
 
 ## Earlier Jev prototype
 
-Start with the [maneuver-controller validation sequence](docs/full-game-plan.md#maneuver-controller-validation-sequence) for the mushroom-detour experiments and the steps through World 8. The [full-game implementation plan](docs/full-game-plan.md) also covers the emulator, stream operation, and campaign performance tests.
+Start with the [maneuver-controller validation sequence](full-game-plan.md#maneuver-controller-validation-sequence) for the mushroom-detour experiments and the steps through World 8. The [full-game implementation plan](full-game-plan.md) also covers the emulator, stream operation, and campaign performance tests.
 
-Run `npm run mushroom` with the local ROM, built host and configured Jev key to watch the two-choice controller. It restores the same 1-1 state for “get the mushroom” and “leave it,” prints both independently scored outcomes, and provides a synchronized local replay. [Mushroom trials and transfer results](docs/experiments/mushroom-fork.md)
+Run `npm run mushroom` with the local ROM, built host and configured Jev key to watch the two-choice controller. It restores the same 1-1 state for “get the mushroom” and “leave it,” prints both independently scored outcomes, and provides a synchronized local replay. [Mushroom trials and transfer results](experiments/mushroom-fork.md)
 
-Run `npm run mushroom -- --wood` to watch the wall encounter in 1-3. The replay shows the order, both offered maneuvers and the buttons applied by the emulator. [Footing, walls and live request timing](docs/experiments/footing-and-walls.md)
+Run `npm run mushroom -- --wood` to watch the wall encounter in 1-3. The replay shows the order, both offered maneuvers and the buttons applied by the emulator. [Footing, walls and live request timing](experiments/footing-and-walls.md)
 
 ## Play the first encounter
 
@@ -198,15 +200,15 @@ npm run fixture -- clear-1-1 --policy=jev --controls=buttons \
 
 The long turn limit is 900 emulated frames. The fixture requests input sooner near the goal card or a hazard resembling one from Jev's recorded losses, then uses a 45-frame limit while it is close. Jev sees nearby terrain and actors, measured motion, and the results of up to four recent choices. When a previous loss matches the current surroundings it also sees that observation. The controller gets its buttons solely from the two answers. For a fixed-period comparison, omit all proximity and loss flags and set `--step-frames` to the desired interval.
 
-The lowest count observed was 13 calls, or 26 individual button answers. Mario retained four lives, collected the card and returned to the cleared 1-1 panel. In five additional runs with those settings, two cleared in 13 and 44 calls. [Replay and experiment notes](docs/experiments/world-1-1.md)
+The lowest count observed was 13 calls, or 26 individual button answers. Mario retained four lives, collected the card and returned to the cleared 1-1 panel. In five additional runs with those settings, two cleared in 13 and 44 calls. [Replay and experiment notes](experiments/world-1-1.md)
 
 ## Run the paused explorer across all eight worlds
 
-With the local PRG1 ROM and a current `cargo build --offline`, `npm run campaign:search` prepares the entrances, runs the survey, and independently replays clears. To try one stage at the pyramid's search allowance, run `npm run campaign:search -- --stages=3-fort-1 --budget=4800 --total=14400`. Each invocation writes to a new archive under `run/`. [Campaign scorecard](docs/experiments/campaign-explorer-scorecard.md) · [Implementation plan](docs/campaign-explorer-plan.md)
+With the local PRG1 ROM and a current `cargo build --offline`, `npm run campaign:search` prepares the entrances, runs the survey, and independently replays clears. To try one stage at the pyramid's search allowance, run `npm run campaign:search -- --stages=3-fort-1 --budget=4800 --total=14400`. Each invocation writes to a new archive under `run/`. [Campaign scorecard](experiments/campaign-explorer-scorecard.md) · [Implementation plan](campaign-explorer-plan.md)
 
 To compare against the original explorer, run the full survey with `--original-explorer`. Pass its archive followed by any retest archives to `node scripts/campaign-scorecard.ts SURVEY RETEST`. The resulting folder includes a Markdown scorecard, every selected trial and a manifest of all attempts. Run `npm run campaign:search -- --verify=ARCHIVE` to replay its credited outcomes. Use `--entrances=DIR` to verify them from independently regenerated entrance states.
 
-The current paused advisor pursues Koopalings, Boom Boom, and their rewards, searches for grounded intermediate landings, and routes through remembered door destinations. Use `--survey-explorer` to run the earlier card-and-portal advisor with working map pipes. [Boss and exploration trials](docs/experiments/stage-objectives.md)
+The current paused advisor pursues Koopalings, Boom Boom, and their rewards, searches for grounded intermediate landings, and routes through remembered door destinations. Use `--survey-explorer` to run the earlier card-and-portal advisor with working map pipes. [Boss and exploration trials](experiments/stage-objectives.md)
 
 ## Measure decision latency at the World 1-1 pit
 

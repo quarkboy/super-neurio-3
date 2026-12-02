@@ -1,3 +1,4 @@
+import { hostPath } from "../service/host-path.ts";
 import { spawn } from "node:child_process";
 import { copyFileSync, mkdirSync } from "node:fs";
 import assert from "node:assert/strict";
@@ -21,7 +22,7 @@ export async function saveFork(host, probe, packet) {
   );
 }
 
-export async function openEncounterHost(directory, recordPath = null, skipVblankWait = false, eventPpu: boolean | "deferred" = false, executable = "target/debug/nes-host", logicSteps = false) {
+export async function openEncounterHost(directory, recordPath = null, skipVblankWait = false, eventPpu: boolean | "deferred" = false, executable = hostPath(), logicSteps = false) {
   const proc = spawn(
     resolve(executable),
     [

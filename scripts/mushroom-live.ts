@@ -1,3 +1,4 @@
+import { hostPath } from "../service/host-path.ts";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
@@ -55,7 +56,7 @@ async function run(lead, job, delay, scenario, start, exposed) {
   const secondOrder = gary.find((r) => r.job === "skip")?.order;
   const key = [lead, job, delay, scenario].join("_");
   const proc = spawn(
-    resolve("target/debug/nes-host"),
+    hostPath(),
     [rom, "--headless", "--snapshot-every-frame"],
     { cwd: workspace, stdio: ["pipe", "pipe", "inherit"] },
   );

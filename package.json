@@ -1,5 +1,6 @@
 {
   "name": "neuro-mario-3",
+  "version": "0.1.0",
   "description": "Lets Neuro-sama, or any AI that speaks the Neuro SDK, play Super Mario Bros. 3 on an NES emulator, with a buffered stream window.",
   "license": "MIT",
   "private": true,
@@ -40,9 +41,11 @@
     "replay": "node --env-file-if-exists=.env scripts/replay.ts",
     "practice": "node --env-file-if-exists=.env scripts/practice.ts",
     "mushroom": "node scripts/mushroom-demo.ts",
-    "test": "node --env-file-if-exists=.env --test tests/*.test.ts"
+    "test": "node --env-file-if-exists=.env --test tests/*.test.ts",
+    "test:norom": "node --test tests/boss-setups.test.ts tests/campaign-map.test.ts tests/course-goals.test.ts tests/course-loop.test.ts tests/course-watch.test.ts tests/gary-turn-timeout.test.ts tests/pyramid-explorer.test.ts tests/stage-objectives.test.ts tests/stream-watch.test.ts tests/vine-routes.test.ts tests/world1-courses.test.ts",
+    "doctor": "node --env-file-if-exists=.env scripts/start.ts --check"
   },
-  "devDependencies": {
+  "dependencies": {
     "jpeg-js": "^0.4.4",
     "ws": "^8.23.0"
   }

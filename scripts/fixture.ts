@@ -1,3 +1,4 @@
+import { hostPath } from "../service/host-path.ts";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { readFileSync } from "node:fs";
@@ -76,7 +77,7 @@ async function run(name, args) {
       options.policy === "jev" ? process.env.JEV_MODEL || "jev-1.14.0" : null,
   });
   const p = spawn(
-    "target/debug/nes-host",
+    hostPath(),
     [rom, "--batch", "--record", journal.replay],
     { stdio: ["pipe", "pipe", "inherit"] },
   );

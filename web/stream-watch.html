@@ -389,6 +389,9 @@
       if (!samples.length) return;
       const due = audio.currentTime + (m.apts + offset - performance.now()) / 1000;
       if (m.fresh || Math.abs(audioTime - due) > 0.08) audioTime = Math.max(due, audio.currentTime + 0.01);
+      // Never start a chunk in the past: it would play on top of the one before it, which sounds thin and
+      // hollow. A short gap is the lesser evil when the sound arrives late.
+      if (audioTime < audio.currentTime) audioTime = audio.currentTime + 0.01;
       const buf = audio.createBuffer(1, samples.length, 44100);
       buf.copyToChannel(samples, 0);
       const src = audio.createBufferSource();

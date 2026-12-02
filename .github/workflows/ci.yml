@@ -1,0 +1,22 @@
+# On every push and pull request: can a clean machine still build this, and do
+# the tests that need no ROM pass? Tests that play the game cannot run here.
+name: Check
+on:
+  push:
+    branches: [main]
+  pull_request:
+jobs:
+  check:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Emulator core, patched
+        run: SETUP_ONLY_SOURCES=1 bash scripts/setup.sh
+      - run: npm ci
+      - name: Game host, without the SDL window
+        run: cargo build --locked --no-default-features
+      - name: Tests that need no ROM
+        run: npm run test:norom

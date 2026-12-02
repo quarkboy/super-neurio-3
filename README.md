@@ -24,7 +24,7 @@ This is a research prototype. Expect rough edges.
 
 ## What you need
 
-- **Linux.** It is developed on Fedora under WSL2. Other systems are untested.
+- **Linux**, or **Windows** with a release download. It is developed on Fedora under WSL2; building from source is only tested on Linux.
 - **Rust**, a recent stable toolchain (the code uses the 2024 edition), and **Git**.
 - **SDL2 development libraries**: `SDL2-devel` on Fedora, `libsdl2-dev` on Debian and Ubuntu.
 - **Node.js 22.18 or newer**, with npm. The scripts are TypeScript run directly by Node.
@@ -32,7 +32,23 @@ This is a research prototype. Expect rough edges.
 - **Your own Super Mario Bros. 3 ROM**: the US release, revision PRG1 ("Rev A"), as an iNES `.nes` file. The integration reads the game's memory at addresses specific to that revision and refuses any other. The SHA-256 of the file's contents after the 16-byte header is `959fdd32c71735d6fb2bd16a646d39f4ee65623273dd035e6a968e991bd13ef8`.
 - **Optionally, something that speaks the Neuro SDK.** See [Playing with an AI](#playing-with-an-ai).
 
-## Setting up
+## Download and run
+
+The easiest way is a release download from the [releases page](https://github.com/quarkboy/super-neurio-3/releases), for Linux or Windows. It contains everything except the game: nothing else needs installing.
+
+1. Unpack it.
+2. Put your ROM in its `roms` folder.
+3. Run `./super-neurio-3` on Linux, or double-click `super-neurio-3.cmd` on Windows. Add `--mock` to try it without an AI.
+4. Open <http://127.0.0.1:4183/>.
+
+If something is missing, such as the ROM, or it is the wrong revision, the launcher says so. Settings go in a `.env` file beside the launcher; `.env.example` shows them. Options from [Running it](#running-it) go after the launcher's name.
+
+The Windows download is new and has had little testing.
+
+## Setting up from source
+
+Do this instead if you want to change the code.
+
 
 ```sh
 git clone https://github.com/quarkboy/super-neurio-3.git
@@ -44,11 +60,14 @@ bash scripts/setup.sh
 
 The setup script downloads the [TetaNES](https://github.com/lukexor/tetanes) emulator core at a pinned commit, applies this project's patches to it, builds the game host, installs the Node dependencies and plays a short check on your ROM. Run it again after pulling changes.
 
-Then run the tests:
+Then check the installation and run the tests:
 
 ```sh
+npm run doctor
 npm test
 ```
+
+A source checkout also builds the host's own SDL game window, which only the early prototypes use. `cargo build --no-default-features` leaves it out and needs no SDL.
 
 ## Running it
 

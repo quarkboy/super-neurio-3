@@ -1,3 +1,4 @@
+import { hostPath } from "../service/host-path.ts";
 import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
 import { findRom } from "../service/rom.ts";
@@ -5,7 +6,7 @@ import { observe } from "../service/smb3.ts";
 
 // Same core and input mask as live play, with the wall clock removed.
 export async function batch(commands, onSnapshot?) {
-  const p = spawn("target/debug/nes-host", [findRom(), "--batch"], {
+  const p = spawn(hostPath(), [findRom(), "--batch"], {
     stdio: ["pipe", "pipe", "inherit"],
   });
   const finished = new Promise((resolve, reject) => {

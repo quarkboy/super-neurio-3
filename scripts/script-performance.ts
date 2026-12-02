@@ -1,4 +1,5 @@
 // Export one verified, uninterrupted performance from a branched full-course session.
+import { hostPath } from "../service/host-path.ts";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import {
@@ -153,7 +154,7 @@ const raw = join(dir, "frames.rgba"),
   pcm = join(dir, "audio.f32le");
 const fps = "150247/2500"; // Host clock, 60.0988 frames/s.
 try {
-  run("target/debug/nes-host", [
+  run(hostPath(), [
     findRom(),
     "--replay",
     trace,

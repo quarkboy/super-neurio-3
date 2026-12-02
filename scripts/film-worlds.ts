@@ -1,3 +1,4 @@
+import { hostPath } from "../service/host-path.ts";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -25,7 +26,7 @@ for (const name of ["campaign-explorer", "stage-objective", "game-order"]) {
 const missing = order.filter(id => !archive.has(id));
 if (missing.length && !prepareOnly) throw Error("Awaiting verified clears for " + missing.join(", "));
 const playable = order.filter(id => archive.has(id));
-const rom = resolve(findRom()), host = resolve("target/debug/nes-host");
+const rom = resolve(findRom()), host = hostPath();
 const fps = 60.0988;
 const clips = join(out, "clips");
 mkdirSync(clips, { recursive: true });

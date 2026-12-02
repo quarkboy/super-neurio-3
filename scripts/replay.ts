@@ -1,3 +1,4 @@
+import { hostPath } from "../service/host-path.ts";
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { findRom } from "../service/rom.ts";
@@ -32,7 +33,7 @@ if (path.endsWith(".json")) {
     fault.timeline + ":" + fault.frame,
   ];
 } else args = ["--replay", path];
-const result = spawnSync("target/debug/nes-host", [findRom(), ...args], {
+const result = spawnSync(hostPath(), [findRom(), ...args], {
   stdio: "inherit",
 });
 if (result.error) console.error(result.error.message);

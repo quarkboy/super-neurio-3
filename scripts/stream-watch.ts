@@ -46,7 +46,11 @@ export async function openStreamWatch(options: StreamOptions = {}) {
   const { port = 4183, log } = options;
   // These can be changed while the stream runs (see configure).
   let { speed = 0.5, floor = 0.5, lowS = 4, resumeS = 2, maxS = 20, holdMs = 2500, slewPerS = 0.15 } = options;
-  const leadMs = 300; // sent this long before it is due, so the page can schedule it exactly
+  // Everything is sent this long before it is due, so the page can schedule it
+  // exactly. It must outlast the longest stretch in which this process is too
+  // busy preparing a decision to send anything: that reached 750 ms on Windows,
+  // and sound sent late plays on top of the sound before it.
+  const leadMs = 1500;
   const html = readFileSync(new URL("../web/stream-watch.html", import.meta.url), "utf8")
     .replace("/*GOAL_ARROW*/", () => readFileSync(new URL("../web/course-goal-arrow.js", import.meta.url), "utf8"));
   const server = createServer((req, res) => {
@@ -152,7 +156,8 @@ export async function openStreamWatch(options: StreamOptions = {}) {
     const now = performance.now();
     if (state !== "playing") {
       // A menu that arrives while playback waits is shown at once.
-      while (queue[0]?.kind === "status") showStatus(queue.shift(), now);
+      // Not before the frames already sent have played.
+      while (queue[0]?.kind === "status") showStatus(queue.shift(), Math.max(now, cursor));
       if (idle() || (state === "buffering" && !ended && bufferedS() < resumeS && !waiting)) return;
       if (state === "buffering") {
         const ms = Math.max(0, now + leadMs - stallAt);

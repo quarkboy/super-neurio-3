@@ -1,3 +1,4 @@
+import { hostPath } from "../service/host-path.ts";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { createInterface } from "node:readline";
@@ -26,7 +27,7 @@ async function trial(mode, delay, lead) {
     model: paced ? process.env.JEV_MODEL || "jev-1.14.0" : null,
   });
   const host = spawn(
-    "target/debug/nes-host",
+    hostPath(),
     [
       findRom(),
       ...(paced ? ["--headless", "--snapshot-every-frame"] : ["--batch"]),

@@ -18,3 +18,11 @@ Thanks for looking. This is a research prototype kept by one person, so the bar 
 ## Reporting a problem
 
 Say which stage or map position, who was playing (the mock, with its `--seed` and `--first`, or a model), and attach the run's folder from `run/` if you can. Runs with the mock are repeatable from their settings.
+
+## Making a release
+
+1. Set the same version in `package.json` and `Cargo.toml` (then `cargo build` once so `Cargo.lock` follows), and commit.
+2. Tag that commit `v<version>` and push the tag. The Release workflow builds the Linux and Windows downloads and publishes them with their checksums.
+
+To build a download by hand: `cargo build --release --no-default-features`, then `node scripts/package-release.ts --platform=linux-x64 --host=target/release/nes-host`. For Windows, build with `--target x86_64-pc-windows-gnu` (needs the MinGW toolchain) and pass `--platform=win-x64`. The result lands in `dist/`.
+

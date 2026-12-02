@@ -10,8 +10,20 @@ import { openEncounterHost } from "../scripts/encounter-host.ts";
 import { openGaryLink } from "../scripts/gary-link.ts";
 import { conditions, enemyWatch, events, levelActions, playLevelWithGary } from "../scripts/gary-level.ts";
 import { chooseMapWithGary, mapActions } from "../scripts/gary-map.ts";
+import { hostPath } from "../service/host-path.ts";
+import { findRom } from "../service/rom.ts";
 
-test("items are used from the map's item panel, and a refused item is kept", async () => {
+// Some tests here play the real game; without a ROM and a built host they are skipped.
+const game = (() => {
+  try {
+    return Boolean(findRom() && hostPath());
+  } catch {
+    return false;
+  }
+})();
+const needsGame = { skip: game ? false : "needs your ROM and the built game host" };
+
+test("items are used from the map's item panel, and a refused item is kept", needsGame, async () => {
   const dir = mkdtempSync(join(tmpdir(), "map-items-"));
   mkdirSync(join(dir, "run"));
   const host = await openEncounterHost(dir, null, true, "deferred");
@@ -43,7 +55,7 @@ test("items are used from the map's item panel, and a refused item is kept", asy
   }
 });
 
-test("places on the next screen of a wide map are found, and the route there works", async () => {
+test("places on the next screen of a wide map are found, and the route there works", needsGame, async () => {
   const dir = mkdtempSync(join(tmpdir(), "map-edge-"));
   mkdirSync(join(dir, "run"));
   const host = await openEncounterHost(dir, null, true, "deferred");
@@ -75,7 +87,7 @@ test("places on the next screen of a wide map are found, and the route there wor
   }
 });
 
-test("an airship that flies off is found on the map, with the stages in the way", async () => {
+test("an airship that flies off is found on the map, with the stages in the way", needsGame, async () => {
   const dir = mkdtempSync(join(tmpdir(), "map-airship-"));
   mkdirSync(join(dir, "run"));
   const host = await openEncounterHost(dir, null, true, "deferred");

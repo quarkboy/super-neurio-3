@@ -4,14 +4,10 @@ mod fork;
 mod logic_core;
 mod landing_probe;
 mod trace;
+mod window;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use controller::{Change, Controller, Hold, Input};
 use jpeg_encoder::{ColorType, Encoder};
-use sdl2::{
-    audio::{AudioQueue, AudioSpecDesired},
-    event::Event,
-    pixels::PixelFormatEnum,
-};
 use serde::Deserialize;
 use serde_json::json;
 use std::{
@@ -188,19 +184,6 @@ impl Host {
             Some(pixels) => pixels,
             None => self.deck.frame_buffer(),
         }
-    }
-
-    fn present(
-        &mut self,
-        canvas: &mut sdl2::render::WindowCanvas,
-        texture: &mut sdl2::render::Texture,
-    ) -> Result<(), String> {
-        texture
-            .update(None, self.pixels(), 256 * 4)
-            .map_err(|e| e.to_string())?;
-        canvas.copy(texture, None, None)?;
-        canvas.present();
-        Ok(())
     }
 
     fn snapshot(&mut self, preview: bool, audio: bool, png: bool) -> Result<(), String> {
@@ -712,6 +695,11 @@ impl Host {
 }
 
 fn main() -> Result<(), String> {
+    // The scripts check this against their own version before using a prebuilt host.
+    if env::args().any(|a| a == "--version") {
+        println!("nes-host {}", env!("CARGO_PKG_VERSION"));
+        return Ok(());
+    }
     let args: Vec<_> = env::args().collect();
     let rom = args
         .get(1)
@@ -794,38 +782,8 @@ fn main() -> Result<(), String> {
     } else {
         None
     };
-    let sdl = if windowed { Some(sdl2::init()?) } else { None };
-    let mut canvas = if let Some(sys) = &sdl {
-        let window = sys
-            .video()?
-            .window("Neuro / Super Mario Bros. 3", 960, 720)
-            .position_centered()
-            .build()
-            .map_err(|e| e.to_string())?;
-        Some(window.into_canvas().build().map_err(|e| e.to_string())?)
-    } else {
-        None
-    };
-    let creator = canvas.as_ref().map(|c| c.texture_creator());
-    let mut texture = creator
-        .as_ref()
-        .map(|c| c.create_texture_streaming(PixelFormatEnum::RGBA32, 256, 240))
-        .transpose()
-        .map_err(|e| e.to_string())?;
-    let mut events = sdl.as_ref().map(|s| s.event_pump()).transpose()?;
-    let audio: Option<AudioQueue<f32>> = if let Some(sys) = &sdl {
-        let desired = AudioSpecDesired {
-            freq: Some(44100),
-            channels: Some(1),
-            samples: Some(1024),
-        };
-        let q = sys.audio()?.open_queue(None, &desired)?;
-        q.resume();
-        Some(q)
-    } else {
-        None
-    };
-    let sample_rate = audio.as_ref().map_or(44100.0, |q| q.spec().freq as f32);
+    let mut window = if windowed { Some(window::Window::open()?) } else { None };
+    let sample_rate = window.as_ref().map_or(44100.0, |w| w.sample_rate());
     host.deck.set_sample_rate(sample_rate);
     let period = Duration::from_secs_f64(1.0 / 60.0988);
     if let Some(path) = replay {
@@ -855,17 +813,12 @@ fn main() -> Result<(), String> {
                 let deadline = next_presentation.get_or_insert_with(Instant::now);
                 thread::sleep(deadline.saturating_duration_since(Instant::now()));
                 *deadline += period;
-                if events
-                    .as_mut()
-                    .is_some_and(|e| e.poll_iter().any(|e| matches!(e, Event::Quit { .. })))
-                {
-                    return Err("Playback closed".into());
-                }
-                if let (Some(c), Some(t)) = (&mut canvas, &mut texture) {
-                    host.present(c, t)?;
-                }
-                if let Some(q) = &audio {
-                    q.queue_audio(host.deck.audio_samples())?;
+                if let Some(w) = &mut window {
+                    if w.closed() {
+                        return Err("Playback closed".into());
+                    }
+                    w.present(host.pixels())?;
+                    w.queue_audio(host.deck.audio_samples())?;
                 }
             }
             Ok(())
@@ -924,8 +877,8 @@ fn main() -> Result<(), String> {
                 break 'session;
             }
             if refresh {
-                if let (Some(c), Some(t)) = (&mut canvas, &mut texture) {
-                    host.present(c, t)?;
+                if let Some(w) = &mut window {
+                    w.present(host.pixels())?;
                 }
                 host.snapshot(preview, audio, png)?;
             }
@@ -933,21 +886,16 @@ fn main() -> Result<(), String> {
         if batch {
             continue;
         }
-        if events
-            .as_mut()
-            .is_some_and(|e| e.poll_iter().any(|x| matches!(x, Event::Quit { .. })))
-        {
+        if window.as_mut().is_some_and(|w| w.closed()) {
             break;
         }
         if host.playing {
             host.advance(&mut trace)?;
-            if let (Some(c), Some(t)) = (&mut canvas, &mut texture) {
-                host.present(c, t)?;
-            }
-            if let Some(q) = &audio
-                && q.size() < 32768
-            {
-                q.queue_audio(host.deck.audio_samples())?;
+            if let Some(w) = &mut window {
+                w.present(host.pixels())?;
+                if w.queued_audio() < 32768 {
+                    w.queue_audio(host.deck.audio_samples())?;
+                }
             }
             if every_frame || host.frame.is_multiple_of(3) {
                 host.snapshot(host.frame.is_multiple_of(6), false, false)?;

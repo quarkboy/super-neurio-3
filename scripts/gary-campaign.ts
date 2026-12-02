@@ -330,7 +330,10 @@ async function waitForStart() {
 const cleanUp = () => {
   link?.close();
   watch?.close();
-  rmSync(work, { recursive: true, force: true });
+  // Best effort: on Windows a folder cannot go while a game host that is still shutting down sits in it.
+  try {
+    rmSync(work, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
+  } catch {}
 };
 process.once("SIGINT", () => (cleanUp(), process.exit(130)));
 try {

@@ -18,6 +18,9 @@ sync_patch="$PWD/scripts/tetanes-prediction-sync.patch"
 if ! git -C vendor/tetanes apply --reverse --check "$sync_patch" 2>/dev/null; then
   git -C vendor/tetanes apply "$sync_patch"
 fi
+# SETUP_ONLY_SOURCES=1 stops here, for a build that drives cargo itself.
+[[ "${SETUP_ONLY_SOURCES:-}" == 1 ]] && exit 0
 cargo build --locked
 npm ci
-npm run practice
+# The last step plays a short check on your ROM. SKIP_ROM_CHECK=1 leaves it out.
+[[ "${SKIP_ROM_CHECK:-}" == 1 ]] || npm run practice

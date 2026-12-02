@@ -1,3 +1,4 @@
+import { hostPath } from "./host-path.ts";
 import http from "node:http";
 import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
@@ -135,7 +136,7 @@ function stop() {
 function start() {
   if (child) return;
   const rom = findRom();
-  if (!existsSync("target/debug/nes-host"))
+  if (!existsSync(hostPath()))
     throw Error("Run bash scripts/setup.sh first.");
   const args = [rom];
   if (process.env.HEADLESS === "1") args.push("--headless");
@@ -149,7 +150,7 @@ function start() {
     args.push("--record", trace.replay);
     console.log("Recording controller trace to " + trace.replay);
   }
-  const p = spawn("target/debug/nes-host", args, {
+  const p = spawn(hostPath(), args, {
     stdio: ["pipe", "pipe", "pipe"],
   });
   child = p;

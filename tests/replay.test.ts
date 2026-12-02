@@ -1,3 +1,4 @@
+import { hostPath } from "../service/host-path.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
@@ -9,7 +10,7 @@ import { createInterface } from "node:readline";
 import { setTimeout as sleep } from "node:timers/promises";
 import { findRom } from "../service/rom.ts";
 
-const host = "target/debug/nes-host";
+const host = hostPath();
 const hold = (mask, frames) => ({ mask, frames });
 const gate = (at, frames) => ({
   ...hold(130, frames),

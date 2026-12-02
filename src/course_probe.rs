@@ -1782,8 +1782,15 @@ fn map_step(
     Ok((fork, used, path, moved, entered))
 }
 
-pub fn map_routes(d: &ControlDeck, through: bool) -> Result<Vec<MapRoute>, String> {
-    let base = Fork::exact(d);
+pub fn map_routes(d: &ControlDeck, through: bool, from: Option<[u8; 3]>) -> Result<Vec<MapRoute>, String> {
+    let mut base = Fork::exact(d);
+    // Asked from somewhere else on the map (the far end of a pipe, say): stand Mario there.
+    if let Some([page, x, y]) = from {
+        let w = base.wram_mut();
+        w[0x77] = page;
+        w[0x79] = x;
+        w[0x75] = y;
+    }
     let start_x = base.bus().peek(0x79);
     let start_y = base.bus().peek(0x75);
     let start_page = base.bus().peek(0x77);

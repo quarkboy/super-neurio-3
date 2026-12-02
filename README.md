@@ -18,9 +18,9 @@ The AI does not press buttons. At each decision the game pauses, the integration
 This is a research prototype. Expect rough edges.
 
 - With the mock player choosing the suggested move 90% of the time and ten lives per stage, 105 of the game's 107 courses clear when each is started from its entrance.
-- Played as one continuous game, the mock has cleared all of World 1 and gone on into World 2.
+- Played as one continuous game from each world's start with ten lives, the mock has cleared Worlds 1 to 5, losing between none and eight lives in each. World 6 stops at 6-5 and 6-7, World 7 at 7-5, and World 8 reaches Bowser's castle after losing ten.
 - Play with a live model through the SDK works for stages and the map, but has had far less testing than the mock.
-- Worlds 3 to 8 have not been played as a continuous game. Map features such as rocks, drawbridges and the canoe may not be handled. The Warp Whistle is not supported.
+- Map features such as rocks, drawbridges and the canoe have had little testing. The Warp Whistle is not supported.
 
 ## What you need
 

@@ -261,6 +261,37 @@ Every course has cleared at least once; two do not clear in the latest full run 
 
 N-Spade always ends as a lost game because the director does not track the cards. Many deaths in the first survey were on option 1: the director either recommended a move it had marked fatal or left one first when it had no suggestion.
 
+## Continuous play, all eight worlds (2 December 2026)
+
+Each world was started from its own first map screen with ten lives and played as one unbroken game by the mock (suggested move 90% of the time, no items used). Eight games ran side by side on one machine.
+
+| World | Result | Lives lost in that world | Where they went |
+|---|---|---|---|
+| 1 | cleared | 0 | |
+| 2 | cleared | 1 | 2-pyramid |
+| 3 | cleared | 8 | 3-2 ×2, 3-3 ×3, 3-8, airship ×2 |
+| 4 | cleared | 1 | 4-fort-2 |
+| 5 | cleared | 5 | 5-1 ×2, tower, 5-7, 5-9 |
+| 6 | not cleared | 9 and counting | 6-5 ×5 and 6-7 ×4; neither clears on its own either |
+| 7 | not cleared | 11 | 7-5 ×10, all on the clock: the route loops between two ledges |
+| 8 | reached Bowser's castle | 10 | hand trap ×2, airship ×3, 8-1, 8-2 ×3, Bowser |
+
+A second game that carried on from World 1 lost five lives in World 2 and one that carried on into World 5 lost one there, so the figures move from game to game.
+
+What was fixed to get here:
+
+- **Map pipes.** From one end of each pipe pair Mario is still sliding out of the pipe when the stage opens, so "where he came in" was read wrong and he left by the pipe he had entered. It is now read once he has control.
+- **Where a pipe leads.** The list of places says what is at the far end of each pipe ("comes out by World 3-3 and the Fortress", or "nothing new to enter where it comes out"), found by running the map search from the far end and on through further pipes. A pipe with nothing beyond it is listed last.
+- **Bonus things that appear mid-game.** The N-Spade card game, the White Toad House and the treasure ship take over a Hammer Bro's map slot in any world. They were only known in World 1; elsewhere the stage was misnamed and the game hung in the card screen.
+- **The castle after the airship has flown.** It is no longer offered as a place to go, and entering it no longer ends the run.
+- **Landings with no way out.** When every move on offer was fatal, the life was really lost at the last move made while there was a choice. Where that move put Mario is remembered, and later lives are not offered moves that end there as sound. (7-1: four lives down the same shaft became one.)
+- **A stalled only-route.** A mapped connection that stalled was given up for the rest of the stage, on every later life, even when the map knew no other way. It is now set aside for 25 decisions and tried again.
+- **Note blocks in ordinary rooms.** The high jump needs A held as the block throws Mario; those jumps were only offered in vertical rooms. (2-1 from a small start: four lives lost became none.)
+
+Stage knowledge is kept by stage, not by visit order: a stage left for another and returned to starts from what its earlier visits learned. The journal's `life` field on each entry shows it.
+
+Still open: the stuck stretches above (6-5, 6-7, 7-5, the World 8 airship and 8-2 all end on the clock), and knowledge of a stage is dropped once it is cleared, so it is not there if a game over un-clears it.
+
 ## Open milestones
 
 1. Run actual Gary on the updated boss menus and compare her choices with the recommendation-only controls. Track lives, repeated approaches, decisions to clear and menu latency.

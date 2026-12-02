@@ -325,3 +325,39 @@ test("Gary plays a map turn and a stage on one connection, changing actions only
     gary.close();
   }
 });
+
+test("a map pipe is left by its far end from either side, and the list says what is beyond it", needsGame, async () => {
+  const { playCampaign } = await import("../scripts/campaign-play.ts");
+  const { openVerifiedCourse } = await import("../scripts/verified-course.ts");
+  const { numberedCourseMenu } = await import("../scripts/gary-course-menu.ts");
+  const work = mkdtempSync(join(tmpdir(), "map-pipe-"));
+  const seen: string[][] = [];
+  try {
+    const played = await playCampaign({
+      work, world: 3, maxVisits: 2,
+      async chooseMap(turn) {
+        seen.push(turn.view.options.map((place) => place.text));
+        return turn.view.options.find((place) => place.stage?.category === "transit")!.id;
+      },
+      async playStage({ stage, live, probe, topology }) {
+        const session = await openVerifiedCourse(live, probe, stage, { attempts: 1, samples: 8, budget: 24, searchMs: 1000, topology });
+        try {
+          while (!session.finished && session.history.length < 30) {
+            const view = await session.view();
+            const menu = numberedCourseMenu(view, 1);
+            await session.takeTurn(menu.ids[0], view, { selectedNumber: 1, menuIds: menu.ids, numberedOrders: menu.orders });
+          }
+          return { won: session.won, outcome: session.outcome, decisions: session.history.length };
+        } finally {
+          session.close?.();
+        }
+      },
+    });
+    // World 3 starts beside a pipe to a walled-off corner: it is listed last and says so.
+    assert.deepEqual(seen[0], ["World 3-1", "Map pipe (nothing new to enter where it comes out)"]);
+    assert.match(seen[1].find((text) => text.startsWith("Map pipe"))!, /Mario is standing on it; comes out by World 3-1/);
+    assert.deepEqual(played.visits.map((visit) => [visit.stage.id, visit.won]), [["3-pipe-4-160", true], ["3-pipe-10-128", true]]);
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+});

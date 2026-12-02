@@ -1,6 +1,6 @@
 // The world map between stages: what Mario carries, using an item, and the
 // places he can walk to and enter from where he stands.
-import { stages, type Stage } from "./campaign-stages.ts";
+import { stages, transitPairs, type Stage } from "./campaign-stages.ts";
 
 const ITEMS: Record<number, [string, string]> = {
   1: ["Super Mushroom", "makes Mario big"],
@@ -31,6 +31,8 @@ export type Place = {
   masks: number[];
   /** The walk there in map pixels; a wide map's screens lie side by side, 256 pixels each. */
   path: [number, number][] | null;
+  /** For a map pipe: the places to enter where it comes out, following further pipes on from there. Empty when there are none. */
+  leads?: string[];
 };
 /** Where the airship is once it has flown off after Mario lost a life on it, and what stands between him and it. */
 export type Airship = { spot: string; reachable: boolean; blockers: string[]; found: boolean };
@@ -126,6 +128,7 @@ export function stageName(stage: Stage | null) {
   return kind.replace(/-/g, " ").replace(/^./, (c) => c.toUpperCase());
 }
 
+const SPECIAL_OBJECTS: Record<number, string> = { 9: "n-spade", 10: "white-house", 11: "treasure-ship" };
 /** The stage at a map spot: a wandering map object standing there, else the panel. */
 export function stageAt(world: number, page: number, x: number, y: number, cart: Buffer) {
   for (let slot = 0; slot < 14; slot++) {
@@ -135,6 +138,10 @@ export function stageAt(world: number, page: number, x: number, y: number, cart:
         : stages.find((s) => s.world === world && s.slot === slot && s.object === object) ??
           stages.find((s) => s.world === world && s.object === object);
       if (found) return found;
+      // The card game, the White Toad House and the treasure ship take over a wandering enemy's place in any world.
+      const special = SPECIAL_OBJECTS[object];
+      const like = special && stages.find((s) => s.id.endsWith(special));
+      if (like) return { ...like, id: `${world}-${special}`, world, col: page * 16 + (x >> 4), y, slot, object };
     }
   }
   return stages.find((s) => s.world === world && s.slot === undefined && s.col === page * 16 + (x >> 4) && s.y === y) ?? null;
@@ -168,14 +175,52 @@ export async function mapPlaces(host, packet, visits: Map<string, number>): Prom
     return { id, name: flown ? "Airship" : stageName(stage), text: "", stage, steps: route.steps, visits: visits.get(id) ?? 0,
       masks: route.masks, path: route.path };
   });
-  // Nearest first; a stage already tried gives way to ones that were not.
-  options.sort((a, b) => a.steps + 6 * a.visits - (b.steps + 6 * b.visits));
+  // With the airship gone from it, the castle has nothing to offer.
+  if (ship) for (let i = options.length; i--;) if (options[i].stage?.tile === 0xc9 && options[i].name !== "Airship") options.splice(i, 1);
+  // Where each pipe comes out: the same search from its far end, and on through any pipes found there.
+  const twin = (stage: Stage) => {
+    const pair = transitPairs.find((pair) => pair.includes(stage.id));
+    return pair && stages.find((s) => s.id === pair[pair[0] === stage.id ? 1 : 0]);
+  };
+  const beyond = new Map<string, Stage[]>();
+  const comesOutAt = async (pipe: Stage) => {
+    if (!beyond.has(pipe.id)) {
+      const far = twin(pipe);
+      const found = far ? (await host.next({ op: "map_routes", from: [far.col >> 4, (far.col & 15) * 16, far.y] })).routes ?? [] : [];
+      beyond.set(pipe.id, found.map((route) => stageAt(world, route.page, route.x, route.y, c)).filter((stage) => stage && stage.id !== far?.id));
+    }
+    return beyond.get(pipe.id)!;
+  };
+  const here = new Set(options.map((place) => place.stage?.id));
+  for (const place of options) {
+    if (place.stage?.category !== "transit" || !twin(place.stage)) continue;
+    const leads: string[] = [],
+      seen = new Set([...here, twin(place.stage)!.id]);
+    for (let queue = [place.stage], depth = 0; queue.length && depth < 4; depth++) {
+      const next: Stage[] = [];
+      for (const pipe of queue)
+        for (const stage of await comesOutAt(pipe)) {
+          if (seen.has(stage.id)) continue;
+          seen.add(stage.id);
+          if (stage.category === "transit") next.push(stage);
+          else leads.push(stageName(stage));
+        }
+      queue = next;
+    }
+    place.leads = leads;
+  }
+  // Nearest first; a stage already tried gives way to ones that were not, and a pipe with nothing beyond it comes last.
+  const rank = (place: Place) => place.steps + 6 * place.visits + (place.leads ? (place.leads.length ? 3 : 1000) : 0);
+  options.sort((a, b) => rank(a) - rank(b));
   const seen = new Map<string, number>();
   for (const place of options) {
     const n = (seen.get(place.name) ?? 0) + 1;
     seen.set(place.name, n);
     if (n > 1) place.name += " " + n;
-    place.text = place.name + (place.steps ? "" : " (Mario is standing on it)");
+    const notes = [!place.steps && "Mario is standing on it",
+      place.leads && (place.leads.length ? "comes out by " + list(place.leads.map((name) => name.replace(/^Fortress$/, "the Fortress")))
+        : "nothing new to enter where it comes out")].filter(Boolean);
+    place.text = place.name + (notes.length ? ` (${notes.join("; ")})` : "");
   }
   const items = inventory(packet);
   let airship: Airship | null = null;

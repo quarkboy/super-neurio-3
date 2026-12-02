@@ -51,6 +51,9 @@ enum Command {
         // Also find the places that lie beyond stages Mario has not cleared, as if he could walk past them.
         #[serde(default)]
         through: bool,
+        // Search from this [screen, x, y] on the map in place of where Mario stands.
+        #[serde(default)]
+        from: Option<[u8; 3]>,
     },
     ScrollRoute { x: i32, y: i32, budget: usize, autoscroll: bool },
     ProbeCourse {
@@ -405,8 +408,8 @@ impl Host {
                     Command::LinkedLayout { path, spot } if batch => {
                         course_probe::linked_layout(&self.deck,&path,spot.as_ref()).map(|rooms| json!({"rooms":rooms}))
                     }
-                    Command::MapRoutes { through } if batch => {
-                        course_probe::map_routes(&self.deck, through).map(|routes| json!({"routes":routes}))
+                    Command::MapRoutes { through, from } if batch => {
+                        course_probe::map_routes(&self.deck, through, from).map(|routes| json!({"routes":routes}))
                     }
                     Command::ScrollRoute { x, y, budget, autoscroll } if batch => {
                         course_probe::scroll_route(&self.fork(), x, y, budget, autoscroll).map(|route| json!({"routes":route}))

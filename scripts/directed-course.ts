@@ -306,7 +306,8 @@ export async function openDirectedCourse(
   // A stalled connection is first routed around inside the map, for the rest
   // of the session, so later lives do not spend their clock relearning it.
   // Where this stage began, for telling a transit room's entry pipe from its exit.
-  const entryRoom = roomKey(p), entryPoint = position(p);
+  // Read once he has control: from some pipes he is still sliding out when the stage opens.
+  let entryRoom = "", entryPoint: {x: number; feet: number} | null = null;
   // The mapped connection Mario was on when the turn began, in case he dies on it.
   let mappedEdge: {room: string; action: string; x: number; y: number} | null = null;
   let flightTarget: {x: number; y: number; fromX: number; turn: number; room?: string} | null = null;
@@ -337,6 +338,9 @@ export async function openDirectedCourse(
     attempt = carried.attempt + 1;
     frame = carried.frame;
   } else seen.observe(p);
+  // A card or picture game waits for a press with no animation of its own to
+  // sit out, whatever flags the last stage left set.
+  const bonusGame = (q) => stage.id.includes("spade") && [15, 16, 17].includes(Buffer.from(q.ram, "base64")[0x70a]);
   const label = (key: string) => {
     if (!roomNames.has(key)) roomNames.set(key, "room " + (roomNames.size + 1));
     return roomNames.get(key);
@@ -349,6 +353,7 @@ export async function openDirectedCourse(
     const pose = position(p),
       key = roomKey(p),
       ram = Buffer.from(p.ram, "base64");
+    if (!entryPoint && ram[0xeb] && !ram[0x3de] && !ram[0x571] && !inCourseAnimation(p)) (entryRoom = key), (entryPoint = pose);
     const room = ram[0x3ef]
       ? verticalStageRoom(p)
       : (atlas ??= new CourseAtlas([p], Boolean(sectors))).room(p);
@@ -371,7 +376,7 @@ export async function openDirectedCourse(
       !ram[CLIMBING] &&
       !inCourseAnimation(p)
         ? (sectors.riding = liftUnder(ram, pose), sectors.route(state, pose, suit, held, seen.entrances, flightReady, avoiding,
-            stage.category === "transit" && key === entryRoom ? entryPoint : undefined,
+            stage.category === "transit" && entryPoint && key === entryRoom ? entryPoint : undefined,
             held || seen.shellSources(key, pose).length > 0))
         : null;
     // With no connection left to cross, the map says the exit itself is in
@@ -402,7 +407,12 @@ export async function openDirectedCourse(
         if (detour && firstKey(detour) !== edgeKey) {
           fixed = detour;
           edgeKey = firstKey(detour);
-        } else blockedEdges.set(edgeKey, turn + 25);
+        } else {
+          // The only way the map knows. Giving it up for good would leave every
+          // later life wandering below it, so it is only set aside for a while.
+          avoidedEdges.delete(edgeKey);
+          blockedEdges.set(edgeKey, turn + 25);
+        }
       }
       if ((blockedEdges.get(edgeKey) ?? -1) > turn) fixed = null;
       else blockedEdges.delete(edgeKey);
@@ -593,6 +603,24 @@ export async function openDirectedCourse(
           {motionPolicy,groundSpeedPauses,swimEntry});
     const byId = motor ? new Map(motor.byId) : verticalChoices(p, edge?.action === "jump" ? edge : null);
     for (const move of sandEscapes(ram)) byId.set(move.id,move);
+    // On or over a note block the high jump comes from pressing A as the block
+    // throws Mario, so the press is tried at several moments of the bounce.
+    if (motor && edge?.action === "jump") {
+      const cart = Buffer.from(p.cart, "base64"), col = Math.floor(pose.x / 16), row = Math.floor(pose.feet / 16);
+      if ([-1, 0, 1].some((dc) => [0, 1, 2, 3].some((dr) => stageTile(cart, col + dc, row + dr) === 0x2e))) {
+        const dir = edge.x > pose.x ? 128 : 64, side = dir === 128 ? "right" : "left";
+        let n = 0;
+        for (let wait = 0; wait <= 36; wait += 6)
+          for (const [delay, drift] of [[0, 30], [10, 16], [18, 24]])
+            byId.set("spring" + n++, { kind: "spring jump " + side, land: true,
+              masks: [...Array(wait).fill(0), ...Array.from({ length: 100 }, (_, f) => (f < 24 ? 1 : 0) | (f >= delay && f < delay + drift ? dir : 0))] });
+        // A held all the way down onto the block, moving across only once it has thrown him.
+        for (const delay of [10, 20, 30, 40, 50, 60])
+          for (const drift of [14, 40])
+            byId.set("spring" + n++, { kind: "spring jump " + side,
+              masks: Array.from({ length: delay + 50 }, (_, f) => 1 | (f >= delay && f < delay + drift ? dir : 0)) });
+      }
+    }
     // A flight is several decisions long: back up, run the whole runway,
     // take off under the opening, climb, then steer onto the landing. The
     // target is kept while Mario is in the air, where the map has no footing
@@ -704,7 +732,7 @@ export async function openDirectedCourse(
         if (m.mouth && (m.mouth.x !== fixed.x || m.mouth.y !== fixed.y)) byId.delete(id);
     // In a connector room the pipe over the starting point leads back to
     // where Mario came from on the map. Entering it is not offered from there.
-    if (stage.category === "transit" && key === entryRoom && Math.abs(pose.x - entryPoint.x) < 48)
+    if (stage.category === "transit" && entryPoint && key === entryRoom && Math.abs(pose.x - entryPoint.x) < 48)
       for (const [id, m] of byId) if (/^enter (overhead pipe|up|above)/.test(m.kind ?? "")) byId.delete(id);
     // Check conventional door footing on the exact inputs, including overrides.
     onPreparationPhase?.("doorFooting");
@@ -852,6 +880,19 @@ export async function openDirectedCourse(
         considered[id].category = "danger";
         considered[id].killedOnLife = row.attempt;
         m.risk = "killed Mario on life " + row.attempt;
+        m.strandedLanding = true;
+      }
+    }
+    // The same for a landing from which an earlier life had no way out.
+    for (const row of history) {
+      const spot = row.doomed;
+      if (!spot || spot.room !== key || row.attempt >= attempt) continue;
+      for (const [id, m] of entries) {
+        const end = considered[id]?.end;
+        if (!end || considered[id].transition || Math.abs(end.x - spot.x) > 10 || Math.abs(end.feet - spot.feet) > 12) continue;
+        considered[id].category = "danger";
+        considered[id].killedOnLife = row.attempt;
+        m.risk = "no way out from there on life " + row.attempt;
         m.strandedLanding = true;
       }
     }
@@ -1252,7 +1293,7 @@ export async function openDirectedCourse(
           !witness.wand &&
           !witness.orb &&
           !witness.encounterPrize &&
-          !inCourseAnimation(p)
+          (!inCourseAnimation(p) || bonusGame(p))
         )
           break;
         follow = null;
@@ -1281,6 +1322,20 @@ export async function openDirectedCourse(
       } else if (witness.dead) {
         const loss = `Attempt ${attempt}, ${label(key)}: ${meta.selectedNumber ?? order} (${choice.kind ?? "explorer move"}) from ${location(from)} ended in death at ${location(to)}`;
         deaths.push(loss);
+        // When every move on offer was already fatal, the life was lost earlier:
+        // at the last move made while there was still a choice. Remember where
+        // that move put Mario, so nothing that lands there is offered as sound again.
+        const trapped = (considered) => {
+          const all = Object.values(considered ?? {}) as {category?: string}[];
+          return all.length > 0 && all.every((c) => c.category === "danger");
+        };
+        if (trapped(v.considered)) {
+          let i = history.length - 1;
+          while (i >= 0 && history[i].attempt === currentLife && trapped(history[i].considered)) i--;
+          const root = history[i];
+          if (root && root.attempt === currentLife && root.to && !root.approach?.died)
+            root.doomed = {room: root.approach?.endRoom ?? root.room, x: root.to.x, feet: root.to.feet};
+        }
         // Dying on a mapped connection is the strongest sign to go another
         // way. It stays expensive well into the next life.
         if (mappedEdge)
@@ -1302,7 +1357,7 @@ export async function openDirectedCourse(
         }
       } else if (readyMap(evidence(p)))
         outcome = "Returned to the map without a verified clear.";
-      else if (inCourseAnimation(p)) outcome = "Course transition timed out.";
+      else if (inCourseAnimation(p) && !bonusGame(p)) outcome = "Course transition timed out.";
       const row = {
         turn: v.turn,
         attempt: currentLife,

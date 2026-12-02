@@ -107,6 +107,9 @@ export async function playCampaign({
           return false;
         }
         if (over > 60 && over % 40 === 0) mask = over % 80 === 0 ? 8 : 1;
+      } else if ([15, 16, 17].includes(r.tileset)) {
+        // A card or picture game nobody is playing: press and move on until it ends.
+        if (++waited % 40 === 0) mask = waited % 80 === 0 ? 128 : 1;
       } else if (!r.tileset) {
         // A map animation, the king's room, the letter.
         if (++waited > 120 && waited % 45 === 0) mask = 1;
@@ -225,12 +228,23 @@ export async function playCampaign({
       // A wandering enemy is met wherever it stands now, not where the stage table first put it.
       const stage = found && { ...found, col: inside[0x1978] * 16 + (inside[0x197a] >> 4), y: inside[0x1976] };
       // From its castle the airship is boarded after the king's room. Once it has flown off, Mario starts on its deck at once.
-      if (found?.tile === 0xc9 && stage!.col === found.col && stage!.y === found.y) await boardAirship(packet, (mask = 0) => one(mask), 1);
+      let boarded = true;
+      if (found?.tile === 0xc9 && stage!.col === found.col && stage!.y === found.y)
+        try {
+          await boardAirship(packet, (mask = 0) => one(mask), 1);
+        } catch {
+          // The king's room with no airship to board: it flew off earlier.
+          boarded = false;
+        }
+      if (!stage) log({ visit, unknownSpot: [inside[0x1978], inside[0x197a], inside[0x1976]], tileset: raw().tileset,
+        objects: [...inside.subarray(0x1f15, 0x1f23)].map((id, slot) => [id, inside[0x1f07 + slot], inside[0x1ef9 + slot], inside[0x1eeb + slot]]).filter(([id]) => id) });
       const livesIn = raw().lives;
-      log({ visit, entering: stage?.id ?? choice.id, lives: livesIn });
+      // `life` counts the visits whose learning this one starts from, however many other stages were played in between.
+      log({ visit, entering: stage?.id ?? choice.id, lives: livesIn, life: ((learned.get(stage?.id ?? "") as any)?.attempt ?? 0) + 1 });
       watch?.update({ stage: stage?.id ?? choice.id, phase: "Entering " + stageName(stage), turn: null, orders: {}, paths: {}, choice: null });
       let result = { won: false, outcome: "No course plan for this map spot; waited it out.", decisions: 0 };
-      if (stage) {
+      if (!boarded) result.outcome = "The airship is not at the castle.";
+      else if (stage) {
         const dir = join(work, `visit-${visit}`);
         mkdirSync(join(dir, "run"), { recursive: true });
         await live.next({ op: "save", slot: "world1" });

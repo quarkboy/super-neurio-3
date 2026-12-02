@@ -1,4 +1,4 @@
-# Builds the release downloads when a version tag is pushed: v0.1.0, v0.2.0, …
+# Builds the release downloads when a version tag is pushed, such as v0.4.0.
 # Each download holds the prebuilt game host, a Node.js runtime, the scripts and
 # the licence notices. No ROM is involved at any point.
 name: Release

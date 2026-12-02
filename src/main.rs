@@ -51,7 +51,11 @@ enum Command {
         #[serde(default)]
         spot: Option<course_probe::LayoutSpot>,
     },
-    MapRoutes,
+    MapRoutes {
+        // Also find the places that lie beyond stages Mario has not cleared, as if he could walk past them.
+        #[serde(default)]
+        through: bool,
+    },
     ScrollRoute { x: i32, y: i32, budget: usize, autoscroll: bool },
     ProbeCourse {
         moves: Vec<course_probe::Maneuver>,
@@ -78,6 +82,15 @@ enum Command {
     },
     CampaignStartingLives {
         lives: u8,
+    },
+    // Development aid: write one byte of game memory, to set up a test.
+    DevPoke {
+        address: u16,
+        value: u8,
+    },
+    // Development aid: put these items in the map inventory.
+    InventoryFixture {
+        items: Vec<u8>,
     },
     GoombaPitFixture {
         wide: bool,
@@ -110,6 +123,9 @@ enum Command {
         preview: Option<bool>,
         #[serde(default)]
         audio: bool,
+        // Lossless preview for the buffered stream window.
+        #[serde(default)]
+        png: bool,
     },
     Quit,
 }
@@ -187,7 +203,7 @@ impl Host {
         Ok(())
     }
 
-    fn snapshot(&mut self, preview: bool, audio: bool) -> Result<(), String> {
+    fn snapshot(&mut self, preview: bool, audio: bool, png: bool) -> Result<(), String> {
         let bus = self.deck.bus();
         let core = self.core.as_ref().filter(|_| !fork::verifying());
         let preview = preview && core.is_none();
@@ -205,9 +221,18 @@ impl Host {
         }
         if preview {
             let mut bytes = Vec::new();
-            Encoder::new(&mut bytes, 95)
-                .encode(self.pixels(), 256, 240, ColorType::Rgba)
-                .map_err(|e| e.to_string())?;
+            if png {
+                let mut encoder = png::Encoder::new(&mut bytes, 256, 240);
+                encoder.set_color(png::ColorType::Rgba);
+                encoder.set_compression(png::Compression::Fast);
+                let mut writer = encoder.write_header().map_err(|e| e.to_string())?;
+                writer.write_image_data(self.pixels()).map_err(|e| e.to_string())?;
+                writer.finish().map_err(|e| e.to_string())?;
+            } else {
+                Encoder::new(&mut bytes, 95)
+                    .encode(self.pixels(), 256, 240, ColorType::Rgba)
+                    .map_err(|e| e.to_string())?;
+            }
             msg["image"] = STANDARD.encode(bytes).into();
         }
         if audio {
@@ -370,7 +395,7 @@ impl Host {
     ) -> Result<bool, String> {
         if !matches!(cmd, Command::ProbeCourse { .. } | Command::Save { .. }
             | Command::ProbeLandings { .. } | Command::CourseAtlas | Command::LinkedLayout { .. }
-            | Command::MapRoutes | Command::ScrollRoute { .. }) {
+            | Command::MapRoutes { .. } | Command::ScrollRoute { .. }) {
             self.endpoints.clear();
             self.reference_endpoints.clear();
         }
@@ -384,12 +409,12 @@ impl Host {
         if fork::verifying()
             && !matches!(cmd, Command::Step { .. } | Command::ProbeCourse { .. } | Command::ScrollRoute { .. }
                 | Command::Save { .. } | Command::Quit | Command::CourseAtlas | Command::LinkedLayout { .. }
-                | Command::MapRoutes | Command::ProbeLandings { .. })
+                | Command::MapRoutes { .. } | Command::ProbeLandings { .. })
         {
             self.core = None;
         }
         match cmd {
-            Command::CourseAtlas | Command::LinkedLayout { .. } | Command::MapRoutes | Command::ProbeCourse { .. } | Command::ScrollRoute { .. } => {
+            Command::CourseAtlas | Command::LinkedLayout { .. } | Command::MapRoutes { .. } | Command::ProbeCourse { .. } | Command::ScrollRoute { .. } => {
                 let reply = match cmd {
                     Command::CourseAtlas if batch => {
                         course_probe::atlas(&self.deck).map(|rooms| json!({"rooms":rooms}))
@@ -397,8 +422,8 @@ impl Host {
                     Command::LinkedLayout { path, spot } if batch => {
                         course_probe::linked_layout(&self.deck,&path,spot.as_ref()).map(|rooms| json!({"rooms":rooms}))
                     }
-                    Command::MapRoutes if batch => {
-                        course_probe::map_routes(&self.deck).map(|routes| json!({"routes":routes}))
+                    Command::MapRoutes { through } if batch => {
+                        course_probe::map_routes(&self.deck, through).map(|routes| json!({"routes":routes}))
                     }
                     Command::ScrollRoute { x, y, budget, autoscroll } if batch => {
                         course_probe::scroll_route(&self.fork(), x, y, budget, autoscroll).map(|route| json!({"routes":route}))
@@ -506,6 +531,25 @@ impl Host {
                     bus.wram[0x736] = lives;
                 } else {
                     println!("{}", json!({"error":"starting lives requires an idle world map and 1..99 lives"}));
+                }
+            }
+            Command::DevPoke { address, value } => {
+                if batch && trace.is_none() {
+                    self.deck.bus_mut().poke(address, value);
+                } else {
+                    println!("{}", json!({"error":"dev_poke requires an unrecorded batch host"}));
+                }
+            }
+            Command::InventoryFixture { items } => {
+                let bus = self.deck.bus_mut();
+                if batch && trace.is_none() && items.len() <= 27 && items.iter().all(|item| *item <= 13)
+                    && bus.peek(0x70a) == 0 && bus.peek(0x729) == 13 && bus.peek(0x7b) == 0
+                {
+                    for slot in 0..27 {
+                        bus.poke(0x7d80 + slot as u16, items.get(slot).copied().unwrap_or(0));
+                    }
+                } else {
+                    println!("{}", json!({"error":"inventory fixture requires an idle world map and up to 27 item ids of 0..13"}));
                 }
             }
             Command::World1MapFixture { x, y, x_hi, bonus, align_camera } => {
@@ -849,7 +893,7 @@ fn main() -> Result<(), String> {
         let _ = tx.send(Command::Quit);
     });
     let mut deadline = Instant::now();
-    host.snapshot(true, false)?;
+    host.snapshot(true, false, false)?;
     'session: loop {
         let commands: Vec<_> = if batch {
             vec![rx.recv().map_err(|e| e.to_string())?]
@@ -864,7 +908,7 @@ fn main() -> Result<(), String> {
                     | Command::ProbeCourse { .. }
                     | Command::CourseAtlas
                     | Command::LinkedLayout { .. }
-                    | Command::MapRoutes
+                    | Command::MapRoutes { .. }
                     | Command::ScrollRoute { .. }
             );
             let preview = !matches!(
@@ -875,6 +919,7 @@ fn main() -> Result<(), String> {
                 }
             );
             let audio = matches!(cmd, Command::Step { audio: true, frames: 1, .. });
+            let png = matches!(cmd, Command::Step { png: true, .. });
             if !host.command(cmd, batch, &mut trace)? {
                 break 'session;
             }
@@ -882,7 +927,7 @@ fn main() -> Result<(), String> {
                 if let (Some(c), Some(t)) = (&mut canvas, &mut texture) {
                     host.present(c, t)?;
                 }
-                host.snapshot(preview, audio)?;
+                host.snapshot(preview, audio, png)?;
             }
         }
         if batch {
@@ -905,7 +950,7 @@ fn main() -> Result<(), String> {
                 q.queue_audio(host.deck.audio_samples())?;
             }
             if every_frame || host.frame.is_multiple_of(3) {
-                host.snapshot(host.frame.is_multiple_of(6), false)?;
+                host.snapshot(host.frame.is_multiple_of(6), false, false)?;
             }
         }
         deadline += period;

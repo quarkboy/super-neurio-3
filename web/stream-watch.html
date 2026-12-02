@@ -1,0 +1,694 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8" /><meta
+    name="viewport"
+    content="width=device-width,initial-scale=1"
+  /><title>Gary plays Mario 3 · Stream</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      margin: 0;
+      background: #111714;
+      color: #eef4ed;
+      font:
+        16px system-ui,
+        sans-serif;
+    }
+    main {
+      max-width: 1260px;
+      margin: auto;
+      padding: clamp(16px, 4vw, 50px);
+    }
+    header,
+    .bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    h1 {
+      font-size: clamp(24px, 4vw, 44px);
+      letter-spacing: -0.04em;
+      margin: 0;
+    }
+    h2 {
+      margin: 0;
+      font-size: 20px;
+    }
+    header {
+      margin: 0 0 24px;
+    }
+    button {
+      font: inherit;
+      color: #dcf7d7;
+      background: #233127;
+      border: 1px solid #557359;
+      border-radius: 6px;
+      padding: 9px 14px;
+      cursor: pointer;
+    }
+    .layout {
+      display: grid;
+      grid-template-columns: minmax(0, 1.4fr) minmax(275px, 1fr);
+      gap: 24px;
+    }
+    .screen {
+      position: relative;
+      background: #070a08;
+      aspect-ratio: 256/240;
+      border: 1px solid #394a3d;
+      display: grid;
+      place-items: center;
+    }
+    #paths { position:absolute; inset:0; width:100%; height:100%; pointer-events:none; }
+    #goalArrow { position:absolute; inset:0; width:100%; height:100%; pointer-events:none; }
+    .screen canvas {
+      width: 100%;
+      height: 100%;
+      image-rendering: pixelated;
+    }
+    #wait {
+      position: absolute;
+      inset: auto 0 12% 0;
+      text-align: center;
+      font-weight: 600;
+      text-shadow: 0 0 6px #000, 0 0 2px #000;
+    }
+    .meter {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      margin-bottom: 10px;
+      color: #b2c6b6;
+      font-variant-numeric: tabular-nums;
+    }
+    .meter b {
+      color: #eef4ed;
+      min-width: 7.5em;
+    }
+    .meter .track {
+      position: relative;
+      flex: 1;
+      height: 14px;
+      background: #233127;
+      border: 1px solid #394a3d;
+      border-radius: 7px;
+      overflow: hidden;
+    }
+    #lowMark {
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      width: 2px;
+      background: #eef4ed88;
+    }
+    .screen {
+      max-height: calc(100vh - 190px);
+      margin: auto;
+    }
+    #level {
+      height: 100%;
+      width: 0;
+      background: #7fcf7a;
+      transition: width 0.4s linear;
+    }
+    #level.low {
+      background: #e0b34f;
+    }
+    .controls {
+      margin: 0 0 18px;
+      padding: 0 0 16px;
+      border-bottom: 1px solid #394a3d;
+    }
+    .controls form {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+      gap: 10px 14px;
+      align-items: end;
+    }
+    .controls label {
+      display: grid;
+      gap: 4px;
+      font-size: 13px;
+      color: #b2c6b6;
+    }
+    .controls label.wide {
+      grid-column: 1 / -1;
+    }
+    .controls input,
+    .controls select {
+      font: inherit;
+      color: #eef4ed;
+      background: #111714;
+      border: 1px solid #557359;
+      border-radius: 6px;
+      padding: 7px 9px;
+      min-width: 0;
+    }
+    .controls :disabled {
+      opacity: 0.55;
+      cursor: default;
+    }
+    .controls .buttons {
+      display: flex;
+      gap: 10px;
+      grid-column: 1 / -1;
+    }
+    #start {
+      background: #2f5a35;
+      border-color: #7fcf7a;
+      color: white;
+      font-weight: 600;
+    }
+    #reset {
+      border-color: #a8604f;
+      color: #f3c9bf;
+    }
+    #timing,
+    #display {
+      margin-top: 12px;
+    }
+    .controls .checks {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+      gap: 6px 14px;
+    }
+    .controls .checks label {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 14px;
+      color: #eef4ed;
+    }
+    .screen.no-paths #paths > g:first-of-type,
+    .screen.no-numbers #paths > g:last-of-type,
+    .screen.no-arrow #goalArrow,
+    .screen.no-wait #wait,
+    .screen.no-others #paths g.other {
+      display: none !important;
+    }
+    #timing summary,
+    #display summary {
+      cursor: pointer;
+      color: #b5dda9;
+      margin-bottom: 10px;
+    }
+    #timingState {
+      margin: 10px 0 0;
+      font-size: 14px;
+    }
+    #timingState.error {
+      color: #f3a391;
+    }
+    #controlState {
+      margin: 10px 0 0;
+      font-size: 14px;
+    }
+    #controlState.error {
+      color: #f3a391;
+    }
+    #level.empty {
+      background: #e0694f;
+    }
+    aside {
+      background: #1a231d;
+      border: 1px solid #394a3d;
+      border-radius: 8px;
+      padding: 18px;
+    }
+    p {
+      line-height: 1.4;
+      color: #b2c6b6;
+    }
+    ol {
+      list-style: none;
+      padding: 0;
+      margin: 10px 0;
+    }
+    li {
+      padding: 8px 6px;
+      border-top: 1px solid #37453b;
+      font-size: 14px;
+    }
+    li strong {
+      color: #b5dda9;
+      margin-right: 0.6em;
+    }
+    li[aria-current="true"] {
+      background: #335738;
+      color: white;
+    }
+    .bar {
+      margin-top: 12px;
+      font-variant-numeric: tabular-nums;
+    }
+    #phase {
+      color: #b5dda9;
+    }
+    @media (max-width: 750px) {
+      .layout {
+        grid-template-columns: 1fr;
+      }
+    }
+  </style>
+  <main>
+    <header>
+      <h1>Gary plays Mario 3</h1>
+      <button id="sound" aria-pressed="false">Enable sound</button>
+    </header>
+    <div class="layout">
+      <section>
+        <div class="meter" title="Seconds of play already made and waiting to be shown">
+          <b id="bufferText">Buffer –</b>
+          <div class="track"><div id="level"></div><i id="lowMark"></i></div>
+          <span id="speedText"></span>
+        </div>
+        <div class="screen"><canvas id="game" width="256" height="240" aria-label="NES screen"></canvas><svg id="paths" viewBox="0 0 256 240" preserveAspectRatio="none" aria-hidden="true"><g></g></svg><svg id="goalArrow" viewBox="0 0 256 240" preserveAspectRatio="none" aria-hidden="true"></svg><div id="wait" role="status" hidden></div></div>
+        <div class="bar">
+          <b id="stage"></b><span id="phase" role="status">Connecting…</span>
+        </div>
+      </section>
+      <aside>
+        <div class="controls">
+          <form id="controlForm">
+            <label>Who plays
+              <select id="player"><option value="sdk">Neuro SDK</option><option value="mock">Mock player</option></select>
+            </label>
+            <label>Starting world
+              <select id="world"></select>
+            </label>
+            <label>Starting lives
+              <input id="lives" type="number" min="1" max="99" step="1" />
+            </label>
+            <label class="wide">Neuro SDK address
+              <input id="address" type="text" spellcheck="false" autocomplete="off" placeholder="ws://127.0.0.1:8000" />
+            </label>
+            <div class="buttons">
+              <button id="start" type="submit" disabled>Start game</button>
+              <button id="reset" type="button">Full reset</button>
+            </div>
+          </form>
+          <p id="controlState" role="status">Connecting…</p>
+          <details id="display">
+            <summary>On-screen annotations</summary>
+            <div class="checks">
+              <label><input type="checkbox" id="showPaths" checked /> Move paths</label>
+              <label><input type="checkbox" id="showOtherPaths" checked /> Paths of moves not chosen</label>
+              <label><input type="checkbox" id="showNumbers" checked /> Move numbers</label>
+              <label><input type="checkbox" id="showArrow" checked /> Goal arrow</label>
+              <label><input type="checkbox" id="showWait" checked /> Waiting message</label>
+            </div>
+          </details>
+          <details id="timing">
+            <summary>Timing</summary>
+            <form id="timingForm">
+              <label>Top speed (%)
+                <input id="speed" type="number" min="5" max="100" step="1" />
+              </label>
+              <label>Slowest speed (%)
+                <input id="minSpeed" type="number" min="2" max="100" step="1" />
+              </label>
+              <label>Slow down below (s of buffer)
+                <input id="lowS" type="number" min="0.1" max="600" step="0.1" />
+              </label>
+              <label>Resume after a pause at (s)
+                <input id="resumeS" type="number" min="0" max="600" step="0.1" />
+              </label>
+              <label>Buffer limit (s)
+                <input id="maxS" type="number" min="2" max="600" step="1" />
+              </label>
+              <label>Hold before each life (s)
+                <input id="holdS" type="number" min="0" max="60" step="0.1" />
+              </label>
+              <label class="wide">When the stream is about to pause for a move
+                <select id="autoPick">
+                  <option value="off">Wait for the answer (pause the stream)</option>
+                  <option value="first">Make move 1 without waiting</option>
+                  <option value="random">Make a random move without waiting</option>
+                  <option value="wait">Wait 30 frames without waiting for the answer</option>
+                </select>
+              </label>
+              <label>…when the buffer is below (s)
+                <input id="autoPickBelowS" type="number" min="0" max="60" step="0.1" />
+              </label>
+              <label>…and until it is back to (s)
+                <input id="autoPickUntilS" type="number" min="0" max="600" step="0.1" />
+              </label>
+              <div class="buttons"><button type="submit">Apply timing</button></div>
+            </form>
+            <p id="timingState" role="status"></p>
+          </details>
+        </div>
+        <h2 id="turn">Motions</h2>
+        <p id="levelLine" hidden><strong>Level goal</strong> <span id="levelGoal"></span></p>
+        <p id="roomLine" hidden><strong>Room goal</strong> <span id="roomGoal"></span></p>
+        <p id="goalLine" hidden><strong>Short-term goal</strong> <span id="goal"></span></p>
+        <p id="hint" hidden></p>
+        <p id="preparation" hidden></p>
+        <ol id="menu"></ol>
+        <p id="last"></p>
+      </aside>
+    </div>
+  </main>
+  <script>
+    /*GOAL_ARROW*/
+    const el = (id) => document.getElementById(id);
+    const screen = el("game").getContext("2d");
+    screen.imageSmoothingEnabled = false;
+    let audio,
+      enabled = false,
+      audioTime = 0;
+    async function setSound(on) {
+      audio ??= new AudioContext({ sampleRate: 44100 });
+      enabled = on;
+      if (enabled) await audio.resume();
+      else await audio.suspend();
+      audioTime = 0;
+      el("sound").textContent = enabled ? "Mute sound" : "Enable sound";
+      el("sound").setAttribute("aria-pressed", enabled);
+    }
+    el("sound").onclick = () => setSound(!enabled);
+    if (new URLSearchParams(location.search).has("sound")) setSound(true).catch(() => {});
+    const bytes = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
+
+    // The server stamps everything with the time it is due on its own clock.
+    // The smallest delay seen between its clock and ours places that on ours.
+    let delays = [],
+      offset = 0;
+    const events = []; // {at, status?, frame?, bitmap?, buffering?}
+    function add(event) {
+      let i = events.length;
+      while (i && events[i - 1].at > event.at) i--;
+      events.splice(i, 0, event);
+    }
+    function playSound(m) {
+      if (!enabled || audio.state !== "running") return;
+      const samples = new Float32Array(bytes(m.pcm).buffer);
+      if (!samples.length) return;
+      const due = audio.currentTime + (m.apts + offset - performance.now()) / 1000;
+      if (m.fresh || Math.abs(audioTime - due) > 0.08) audioTime = Math.max(due, audio.currentTime + 0.01);
+      const buf = audio.createBuffer(1, samples.length, 44100);
+      buf.copyToChannel(samples, 0);
+      const src = audio.createBufferSource();
+      src.buffer = buf;
+      src.connect(audio.destination);
+      src.start(audioTime);
+      audioTime += buf.duration;
+    }
+    // Forecast paths of the numbered moves, drawn in room pixels and moved with the camera.
+    // Number labels are placed in screen pixels each frame: kept on screen and apart from
+    // each other, with moves that end at the same spot sharing one label.
+    const pathColors = ["#ffd24a", "#5ad1ff", "#ff8fd0", "#9dff7a", "#ffa05a", "#c7a6ff", "#7af0d0", "#ff7a7a", "#e0e0e0", "#b0c4ff"];
+    const svgNode = (name, attrs) => {
+      const node = document.createElementNS("http://www.w3.org/2000/svg", name);
+      for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, v);
+      return node;
+    };
+    const pathLines = el("paths").firstElementChild,
+      pathLabels = el("paths").appendChild(svgNode("g", {}));
+    let pathRoom = null,
+      labels = [], // {x, y, width, node, line}
+      lastFrame = null;
+    function drawPaths(s) {
+      pathRoom = s.goalRoom ?? null;
+      const entries = Object.entries(s.paths || {});
+      // The chosen move is drawn last, on top.
+      entries.sort(([a], [b]) => (a === s.choice) - (b === s.choice));
+      pathLines.replaceChildren(...entries.map(([number, p]) => {
+        const chosen = number === s.choice, faded = s.choice != null && !chosen;
+        const color = pathColors[(number - 1) % pathColors.length];
+        const d = "M " + p.points.map(([x, y]) => x + " " + (y - 8)).join(" L ");
+        const g = svgNode("g", { opacity: faded ? 0.6 : 1, ...(faded && { class: "other" }) });
+        g.append(
+          svgNode("path", { d, fill: "none", stroke: chosen ? "#fff" : "#111", "stroke-width": chosen ? 4.2 : 2.6, "stroke-linecap": "round", "stroke-linejoin": "round" }),
+          svgNode("path", { d, fill: "none", stroke: color, "stroke-width": chosen ? 2.4 : 1.3, "stroke-linecap": "round", "stroke-linejoin": "round",
+            ...(p.category === "danger" && { "stroke-dasharray": "3 2" }) }),
+        );
+        return g;
+      }));
+      const spots = new Map();
+      for (const [number, p] of Object.entries(s.paths || {})) {
+        const [x, y] = p.points.at(-1), key = Math.round(x / 4) + "," + Math.round(y / 4);
+        if (!spots.has(key)) spots.set(key, { x, y: y - 8, numbers: [] });
+        spots.get(key).numbers.push(number);
+      }
+      labels = [...spots.values()].map((spot) => {
+        const chosen = spot.numbers.includes(s.choice);
+        const text = spot.numbers.join("·"), width = 5 + 4.2 * text.length;
+        const node = svgNode("g", { opacity: s.choice != null && !chosen ? 0.75 : 1, ...(s.choice != null && !chosen && { class: "other" }) });
+        const line = svgNode("line", { stroke: "#111", "stroke-width": 0.8, ...(s.choice != null && !chosen && { class: "other" }) });
+        const box = svgNode("rect", { x: -width / 2, y: -4.5, width, height: 9, rx: 4.5,
+          fill: pathColors[(spot.numbers[0] - 1) % pathColors.length], stroke: chosen ? "#fff" : "#111", "stroke-width": chosen ? 1.6 : 1 });
+        const label = svgNode("text", { y: 2.4, "text-anchor": "middle", "font-size": 6.5, "font-weight": 700, "font-family": "system-ui", fill: "#111" });
+        label.textContent = text;
+        node.append(box, label);
+        return { ...spot, width, node, line, chosen };
+      });
+      // The chosen label is placed first so it keeps its true spot.
+      labels.sort((a, b) => b.chosen - a.chosen);
+      pathLabels.replaceChildren(...labels.map((l) => l.line), ...labels.map((l) => l.node));
+      movePaths(lastFrame);
+    }
+    function movePaths(frame) {
+      if (!frame) return;
+      lastFrame = frame;
+      const show = pathRoom && frame.room === pathRoom ? "" : "none";
+      pathLines.setAttribute("transform", "translate(" + -frame.camX + " " + -frame.camY + ")");
+      pathLines.style.display = pathLabels.style.display = show;
+      const placed = [];
+      for (const l of labels) {
+        const trueX = l.x - frame.camX, trueY = l.y - frame.camY;
+        const x = Math.min(256 - l.width / 2 - 1, Math.max(l.width / 2 + 1, trueX));
+        let y = Math.min(186, Math.max(6, trueY));
+        const clear = (y) => placed.every((o) => Math.abs(o.y - y) >= 10 || Math.abs(o.x - x) >= (o.width + l.width) / 2 + 1);
+        // Step away from labels already placed: up first, then down.
+        for (let step = 1; !clear(y) && step < 24; step++) {
+          const tryY = y + (step % 2 ? -1 : 1) * 10 * Math.ceil(step / 2);
+          if (tryY >= 6 && tryY <= 186 && clear(tryY)) y = tryY;
+        }
+        placed.push({ x, y, width: l.width });
+        l.node.setAttribute("transform", "translate(" + x + " " + y + ")");
+        const moved = Math.hypot(x - trueX, y - trueY) > 3 && trueX >= 0 && trueX < 256;
+        l.line.style.display = moved ? "" : "none";
+        for (const [k, v] of Object.entries({ x1: trueX, y1: trueY, x2: x, y2: y })) l.line.setAttribute(k, v);
+      }
+    }
+    function showStatus(s) {
+      drawPaths(s);
+      el("stage").textContent = s.stage || "";
+      el("phase").textContent = s.phase;
+      el("turn").textContent = s.turn ? "Decision " + s.turn : "Motions";
+      for (const [line, text, value] of [["goalLine", "goal", s.goal], ["levelLine", "levelGoal", s.levelGoal],
+        ["roomLine", "roomGoal", s.roomGoal]]) {
+        el(text).textContent = value || "";
+        el(line).hidden = !value;
+      }
+      el("hint").textContent = s.hint || "";
+      el("hint").hidden = !s.hint;
+      const preparation = el("preparation");
+      preparation.textContent = [
+        s.suggested && "Explorer suggests " + s.suggested,
+        Number.isFinite(s.menuWallMs) && "menu sent in " + Math.round(s.menuWallMs) + " ms",
+        Number.isFinite(s.replyMs) && "answered in " + (s.replyMs / 1000).toFixed(1) + " s",
+      ].filter(Boolean).join(" · ");
+      preparation.hidden = !preparation.textContent;
+      el("last").textContent = s.last || "";
+      el("menu").replaceChildren(
+        ...Object.entries(s.orders || {}).map(([id, v]) => {
+          const li = document.createElement("li"),
+            b = document.createElement("strong");
+          b.textContent = id;
+          li.append(b, document.createTextNode(v));
+          li.setAttribute("aria-current", id === s.choice);
+          return li;
+        }),
+      );
+    }
+    function tick() {
+      const now = performance.now();
+      let picture, arrow;
+      while (events.length && events[0].at <= now) {
+        const e = events.shift();
+        if (e.status) showStatus(e.status);
+        if (e.frame !== undefined) arrow = e;
+        if (e.bitmap) {
+          picture?.close();
+          picture = e.bitmap;
+        }
+        if (e.buffering !== undefined) {
+          el("wait").hidden = !e.buffering;
+          el("wait").textContent = e.starting ? "Get ready…" : "Waiting for the next move…";
+        }
+      }
+      if (picture) {
+        screen.drawImage(picture, 0, 0, 256, 240);
+        picture.close();
+      }
+      if (arrow) {
+        drawCourseGoalArrow(el("goalArrow"), arrow.frame);
+        movePaths(arrow.frame);
+      }
+    }
+    (function loop() {
+      tick();
+      requestAnimationFrame(loop);
+    })();
+    setInterval(tick, 250); // keeps the panel current while the tab is hidden
+    function showMeter(m) {
+      el("bufferText").textContent = "Buffer " + m.bufferS.toFixed(1) + " s";
+      const level = el("level");
+      level.style.width = Math.min(100, (100 * m.bufferS) / m.maxS) + "%";
+      el("lowMark").style.left = (100 * m.lowS) / m.maxS + "%";
+      level.className = m.state === "buffering" ? "empty" : m.bufferS < m.lowS ? "low" : "";
+      el("speedText").textContent = Math.round(m.speed * 100) + "% speed" +
+        (m.stalls ? " · " + m.stalls + (m.stalls === 1 ? " stall" : " stalls") : "");
+    }
+    // The control panel. The server says what state the game is in; the buttons send it what to do.
+    let socket = null,
+      controlState = "",
+      filled = false;
+    for (let n = 1; n <= 8; n++) el("world").add(new Option("World " + n, n));
+    const fields = ["player", "world", "lives", "address"];
+    function showControls(c) {
+      // Fill the form from the server once, and again whenever the game returns to the title screen.
+      if (!filled || (c.state === "title" && controlState !== "title" && controlState !== "connecting"))
+        for (const id of fields) if (c[id] != null) el(id).value = c[id];
+      filled = true;
+      controlState = c.state;
+      const waiting = c.state === "title";
+      for (const id of fields) el(id).disabled = !waiting;
+      el("address").disabled = !waiting || el("player").value !== "sdk";
+      el("start").disabled = !waiting;
+      el("start").textContent = el("player").value === "sdk" ? "Start game and connect" : "Start game";
+      const text = el("controlState");
+      text.className = c.error ? "error" : "";
+      text.textContent = c.error || {
+        title: "Waiting at the title screen. Set the options and press Start.",
+        connecting: "Connecting to the Neuro SDK…",
+        running: "The game is running. Full reset returns to the title screen.",
+        finished: "The game has ended. Full reset returns to the title screen.",
+      }[c.state] || "";
+    }
+    // Which annotations are drawn over the picture. Kept per browser; ?hide=paths,numbers,arrow,wait,others
+    // in the address sets them for a page that cannot be clicked, such as a browser source.
+    const annotations = { showPaths: "no-paths", showOtherPaths: "no-others", showNumbers: "no-numbers", showArrow: "no-arrow", showWait: "no-wait" };
+    const hidden = new Set((new URLSearchParams(location.search).get("hide") ?? "").split(",").filter(Boolean).map((name) => "no-" + name));
+    let saved = {};
+    try {
+      saved = JSON.parse(localStorage.getItem("annotations") ?? "{}") ?? {};
+    } catch {}
+    const screenBox = document.querySelector(".screen");
+    for (const [id, off] of Object.entries(annotations)) {
+      const box = el(id);
+      box.checked = hidden.size ? !hidden.has(off) : saved[id] !== false;
+      const apply = () => screenBox.classList.toggle(off, !box.checked);
+      apply();
+      box.onchange = () => {
+        apply();
+        try {
+          localStorage.setItem("annotations", JSON.stringify(Object.fromEntries(Object.keys(annotations).map((key) => [key, el(key).checked]))));
+        } catch {}
+      };
+    }
+
+    // Timing can be changed at any time. The form follows the server unless it is being edited.
+    const timingFields = ["speed", "minSpeed", "lowS", "resumeS", "maxS", "holdS", "autoPick", "autoPickBelowS", "autoPickUntilS"];
+    let timingDirty = false;
+    for (const id of timingFields) el(id).oninput = () => (timingDirty = true);
+    function showTiming(c) {
+      if (c.timing && !timingDirty) {
+        const t = c.timing;
+        const values = { speed: Math.round(t.speed * 100), minSpeed: Math.round(t.minSpeed * 100), lowS: t.lowS, resumeS: t.resumeS,
+          maxS: t.maxS, holdS: t.holdMs / 1000, autoPick: t.autoPick, autoPickBelowS: t.autoPickBelowS, autoPickUntilS: t.autoPickUntilS };
+        for (const id of timingFields) el(id).value = values[id];
+      }
+      const text = el("timingState");
+      if ("timingError" in c && c.timingError) {
+        text.className = "error";
+        text.textContent = c.timingError;
+      } else if (c.timing) {
+        text.className = "";
+        text.textContent = c.timing.autoPicked ? c.timing.autoPicked + " decisions made automatically this game." : "";
+      }
+    }
+    el("timingForm").onsubmit = (event) => {
+      event.preventDefault();
+      sendTiming();
+    };
+    function sendTiming() {
+      if (socket?.readyState !== WebSocket.OPEN) return;
+      timingDirty = false;
+      socket.send(JSON.stringify({ control: "timing", speed: Number(el("speed").value) / 100, minSpeed: Number(el("minSpeed").value) / 100,
+        lowS: Number(el("lowS").value), resumeS: Number(el("resumeS").value), maxS: Number(el("maxS").value), holdS: Number(el("holdS").value),
+        autoPick: el("autoPick").value, autoPickBelowS: Number(el("autoPickBelowS").value),
+        autoPickUntilS: Number(el("autoPickUntilS").value) }));
+    }
+    el("player").onchange = () => {
+      el("address").disabled = controlState !== "title" || el("player").value !== "sdk";
+      el("start").textContent = el("player").value === "sdk" ? "Start game and connect" : "Start game";
+    };
+    el("controlForm").onsubmit = (event) => {
+      event.preventDefault();
+      if (socket?.readyState !== WebSocket.OPEN) return;
+      // Starting uses the timing as it stands in the form, applied or not.
+      sendTiming();
+      socket.send(JSON.stringify({ control: "start", player: el("player").value, world: Number(el("world").value),
+        lives: Number(el("lives").value), address: el("address").value.trim() }));
+    };
+    el("reset").onclick = () => {
+      if (socket?.readyState !== WebSocket.OPEN) return;
+      if (controlState === "running" && !confirm("Throw away the game in progress and return to the title screen?")) return;
+      socket.send(JSON.stringify({ control: "reset" }));
+    };
+    function clearScreen() {
+      for (const e of events.splice(0)) e.bitmap?.close();
+      screen.clearRect(0, 0, 256, 240);
+      pathLines.replaceChildren();
+      pathLabels.replaceChildren();
+      labels = [];
+      el("goalArrow").replaceChildren();
+      el("wait").hidden = true;
+      audioTime = 0;
+    }
+    function connect() {
+      const ws = new WebSocket("ws://" + location.host);
+      socket = ws;
+      const reportVisibility = () => {
+        if (ws.readyState === WebSocket.OPEN) ws.send(document.hidden ? "hidden" : "visible");
+      };
+      ws.onopen = () => {
+        delays = [];
+        reportVisibility();
+      };
+      document.addEventListener("visibilitychange", reportVisibility);
+      ws.onmessage = async (e) => {
+        const m = JSON.parse(e.data),
+          local = performance.now();
+        delays.push(local - m.now);
+        if (delays.length > 400) delays.shift();
+        offset = Math.min(...delays);
+        if (m.reset) clearScreen();
+        if (m.controls) {
+          if (m.controls.state) showControls(m.controls);
+          showTiming(m.controls);
+        }
+        if (m.meter) return showMeter(m.meter);
+        if (m.pcm) return playSound(m);
+        const event = { at: m.pts == null ? local : m.pts + offset, status: m.status, frame: m.frame, buffering: m.buffering, starting: m.starting };
+        if (m.image) {
+          const type = m.image.startsWith("iVBOR") ? "image/png" : "image/jpeg";
+          event.bitmap = await createImageBitmap(new Blob([bytes(m.image)], { type }));
+        }
+        add(event);
+      };
+      ws.onclose = () => {
+        document.removeEventListener("visibilitychange", reportVisibility);
+        el("phase").textContent = "Disconnected · reconnecting";
+        setTimeout(connect, 1200);
+      };
+    }
+    connect();
+  </script>
+</html>

@@ -10,7 +10,18 @@
 //   npm run gary:mock -- --world=1 --first=0.9 --lives=10 [--seed=1]
 //     [--policy=random] [--stage=1-4] [--max-turns=2000] [--samples=8] [--out=run/dir]
 //     [--debug-turns=40-45] [--save-turn=40]
-import { appendFileSync, copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+//
+// --stream=0.5 opens the buffered stream window at that playback speed, and
+// --think-ms=1500-4000 makes the mock take that long over each decision, as a
+// model would. The stream's other settings, with their defaults:
+//   --stream-low=4       playback seconds buffered below which playback slows
+//   --stream-floor=0.5   slowest playback, as a share of the set speed
+//   --stream-slew=0.15   most the speed may change per second, as a share of the set speed
+//   --stream-resume=2    playback seconds needed to start again after a stall
+//   --stream-max=20      playback seconds buffered at which the game waits
+//   --stream-hold-ms=2500  how long each life's first picture is held
+//   --stream-port=4183   --stream-wait=1 (start when the page opens)
+import { appendFileSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { prepareEntrances } from "./campaign-entrances.ts";
@@ -19,9 +30,13 @@ import { prepareSectors } from "./course-sectors.ts";
 import { openEncounterHost } from "./encounter-host.ts";
 import { numberedCourseMenu } from "./gary-course-menu.ts";
 import { openVerifiedCourse } from "./verified-course.ts";
+import { describeStream, menuPaths, openStreamWatch } from "./stream-watch.ts";
+import { mockChoice, mulberry32 } from "./mock-choice.ts";
+import { setTimeout as delay } from "node:timers/promises";
 
 const args = process.argv.slice(2);
-const known = ["world", "first", "lives", "seed", "stage", "max-turns", "samples", "out", "policy", "debug-turns", "save-turn", "save-goal"];
+const known = ["world", "first", "lives", "seed", "stage", "max-turns", "samples", "out", "policy", "debug-turns", "save-turn", "save-goal",
+  "stream", "think-ms", "stream-port", "stream-hold-ms", "stream-max", "stream-low", "stream-floor", "stream-resume", "stream-wait", "stream-slew", "think-scale"];
 let savedGoal = false;
 for (const arg of args)
   if (!new RegExp("^--(" + known.join("|") + ")=.+$").test(arg)) throw Error("Unknown option " + arg);
@@ -87,22 +102,6 @@ const inWorld = stages
 const selected = inWorld.filter((s) => !option("stage") || s.id === option("stage"));
 if (!selected.length) throw Error("No matching stage");
 
-// Number 1 with probability `first`; the rest split between 2 and 3. A menu
-// with fewer options gives the missing share to the highest number it has.
-export function mockChoice(random: () => number, options: number, first: number) {
-  const roll = random();
-  if (options <= 1 || roll < first) return 1;
-  if (options === 2) return 2;
-  return roll < first + (1 - first) / 2 ? 2 : 3;
-}
-function mulberry32(state: number) {
-  return () => {
-    state = (state + 0x6d2b79f5) | 0;
-    let t = Math.imul(state ^ (state >>> 15), 1 | state);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
 const percentile = (sorted: number[], p: number) =>
   sorted.length ? sorted[Math.min(sorted.length - 1, Math.ceil(sorted.length * p) - 1)] : null;
 const round = (value: number | null) => (value === null ? null : Math.round(value));
@@ -115,6 +114,20 @@ const settings = { world, policy, first: policy === "first" ? first : null, live
   logicCore: process.env.NES_PREDICTION_LOGIC_CORE ?? "1", stages: selected.map((s) => s.id) };
 writeFileSync(join(out, "settings.json"), JSON.stringify(settings, null, 2) + "\n");
 console.log("Mock Gary results:", out);
+// --think-ms=1500-4000 draws each delay from that range; --think-ms=FILE draws
+// from the reply times recorded in a real run's turns.jsonl.
+const thinkOption = option("think-ms") ?? "0";
+const recordedReplies = /^[\d.]+(-[\d.]+)?$/.test(thinkOption) ? null
+  : readFileSync(thinkOption, "utf8").trim().split("\n").map((line) => JSON.parse(line).elapsedMs).filter(Number.isFinite);
+// --think-scale=0.4 multiplies every delay, to stand in for a faster or slower model.
+const thinkScale = number("think-scale", 1, 0, 100);
+const [thinkLow, thinkHigh = thinkLow] = recordedReplies ? [0] : thinkOption.split("-").map(Number);
+const watch = option("stream") ? await openStreamWatch({
+  speed: number("stream", 0.5, 0.05, 4), port: number("stream-port", 4183, 0, 65535),
+  holdMs: number("stream-hold-ms", 2500, 0, 60000), maxS: number("stream-max", 20, 2, 600),
+  lowS: number("stream-low", 4, 0.1, 600), floor: number("stream-floor", 0.5, 0.05, 1),
+  resumeS: number("stream-resume", 2, 0, 600), slewPerS: number("stream-slew", 0.15, 0.001, 100), log: join(out, "stream.jsonl") }) : null;
+if (watch && option("stream-wait")) await watch.waitForViewer();
 
 const runStarted = performance.now();
 const entranceStarted = performance.now();
@@ -137,6 +150,10 @@ try {
       // stage entrance: a development aid for one section of a long course.
       copyFileSync(process.env.MOCK_START ?? join(work, "entrances", stage.id + ".state"), join(dir, "run/world1.state"));
       live = await openEncounterHost(dir, null, true, "deferred");
+      if (watch) {
+        watch.update({ stage: stage.id, phase: "Preparing " + stage.id, turn: null, orders: {}, choice: null, last: "" });
+        live = watch.wrap(live);
+      }
       probe = await openEncounterHost(join(dir, "probe"), null, true, "deferred", undefined, true);
       const entrance = await live.next({ op: "load", slot: "world1" });
       const topology = await prepareSectors(stage.id, live, entrance);
@@ -165,6 +182,15 @@ try {
           ? 1 + Math.floor(random() * menu.ids.length)
           : mockChoice(random, menu.ids.length, first);
         const id = menu.ids[choice - 1];
+        const shownMenu = { turn: view.turn, goal: view.screenGoal, goalRoom: view.roomKey, shortGoal: view.shortGoal,
+          levelGoal: view.aim, roomGoal: view.roomGoal, hint: menu.hint ?? null, suggested: menu.suggested ?? null,
+          orders: menu.orders, menuWallMs: prepMs, paths: menuPaths(view, menu) };
+        watch?.update({ phase: "Gary is deciding", ...shownMenu, choice: null, replyMs: null });
+        const thinkMs = thinkScale * (recordedReplies ? recordedReplies[Math.floor(Math.random() * recordedReplies.length)]
+          : thinkLow + Math.random() * (thinkHigh - thinkLow));
+        if (thinkMs > 0) await delay(thinkMs);
+        watch?.update({ phase: "Playing", choice: String(choice), replyMs: thinkMs,
+          last: "Gary chose " + choice + " · " + menu.orders[choice] });
         const playStarted = performance.now();
         const row = await session.takeTurn(id, view, {
           selectedNumber: choice, suggestedNumber: menu.suggested, menuIds: menu.ids,
@@ -181,6 +207,7 @@ try {
       const prep = turns.map((t) => t.prepMs).sort((a, b) => a - b);
       const sum = (values: number[]) => values.reduce((a, b) => a + b, 0);
       const frames = sum(turns.map((t) => t.frames));
+      watch?.update({ phase: session.won ? "Cleared" : "Finished", last: session.outcome || "Decision limit reached." });
       Object.assign(record, {
         won: session.won,
         outcome: session.outcome || "Decision limit reached.",
@@ -218,7 +245,13 @@ try {
     console.log(`${stage.id}: ${record.won ? "cleared" : "NOT cleared"} on life ${record.livesUsed}, ` +
       `${record.decisions} decisions, ${(Number(record.wallMs) / 1000).toFixed(1)} s. ${record.outcome}`);
   }
+  if (watch) {
+    const stream = await watch.finish();
+    writeFileSync(join(out, "stream.json"), JSON.stringify(stream, null, 2) + "\n");
+    console.log(describeStream(stream));
+  }
 } finally {
+  watch?.close();
   rmSync(work, { recursive: true, force: true });
 }
 console.table(records.map((r: any) => ({

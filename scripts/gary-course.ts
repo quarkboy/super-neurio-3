@@ -24,6 +24,7 @@ import { openCourseWatch, showCourseDecisions } from "./course-watch.ts";
 import { fallbackBudgetMs, openDeadlineCourse } from "./deadline-course.ts";
 import { courseMenuRevision } from "./course-decision-menu.ts";
 import { readGaryEvents, matchGaryEvents } from "./gary-receipts.ts";
+import { describeStream, openStreamWatch } from "./stream-watch.ts";
 
 const args = process.argv.slice(2);
 for (const arg of args) {
@@ -36,11 +37,12 @@ for (const arg of args) {
       "--deferred-ppu",
       "--watch",
       "--wait-for-viewer",
+      "--stream",
       "--legacy-menu",
       "--verified-menu",
       "--full-context",
     ].includes(arg) &&
-    !/^--(stage|entrance|attempts|max-turns|samples|budget|search-ms|watch-port)=.+$/.test(
+    !/^--(stage|entrance|attempts|max-turns|samples|budget|search-ms|watch-port|stream|stream-hold-ms|stream-max|stream-low|stream-floor|stream-resume|stream-slew)=.+$/.test(
       arg,
     )
   )
@@ -69,9 +71,23 @@ const expectedEngine = process.env.COURSE_GARY_ENGINE || "openRouter";
 const verified = args.includes("--verified-menu");
 if (verified && args.includes("--legacy-menu")) throw Error("Choose one menu preparation mode");
 const bounded = !verified && !args.includes("--legacy-menu");
-const watch = args.includes("--watch") || args.includes("--wait-for-viewer")
-  ? await openCourseWatch(number("watch-port", 4183, 1, 65535))
+// --stream (or --stream=0.5) plays the game back from a buffer at that speed
+// while the game itself runs ahead; --watch shows the game as it is played.
+const streamSpeed = args.includes("--stream") ? 0.5 : option("stream") ? Number(option("stream")) : null;
+if (streamSpeed !== null && !(streamSpeed >= 0.05 && streamSpeed <= 4)) throw Error("Invalid --stream");
+const amount = (name, fallback) => {
+  const value = Number(option(name) ?? fallback);
+  if (!Number.isFinite(value) || value < 0) throw Error("Invalid --" + name);
+  return value;
+};
+const stream = streamSpeed !== null
+  ? await openStreamWatch({ speed: streamSpeed, port: number("watch-port", 4183, 1, 65535),
+      holdMs: amount("stream-hold-ms", 2500), maxS: amount("stream-max", 20), lowS: amount("stream-low", 4),
+      floor: amount("stream-floor", 0.5), resumeS: amount("stream-resume", 2), slewPerS: amount("stream-slew", 0.15), log: join(out, "stream.jsonl") })
   : null;
+const watch = stream ?? (args.includes("--watch") || args.includes("--wait-for-viewer")
+  ? await openCourseWatch(number("watch-port", 4183, 1, 65535))
+  : null);
 watch?.update({
   stage: id,
   phase: "Preparing entrance",
@@ -253,6 +269,10 @@ try {
     phase: session.won ? "Cleared" : "Finished",
     last: result.outcome,
   });
+  if (stream) {
+    result.stream = await stream.finish();
+    console.log(describeStream(result.stream));
+  }
   writeFileSync(
     join(out, "result.tmp"),
     JSON.stringify(result, null, 2) + "\n",

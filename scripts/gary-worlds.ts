@@ -65,7 +65,8 @@ for (const [index, stage] of selected.entries()) {
       "--stage=" + stage.id,
       "--attempts=" + attempts,
       "--max-turns=" + max,
-      "--watch",
+      // --stream=0.5 plays each stage through the buffered stream window instead.
+      option("stream") ? "--stream=" + option("stream") : "--watch",
       ...(mode === "full" ? ["--full-context"] : []),
     ];
     const log = createWriteStream(join(out, stage.id + "-" + mode + ".log"), {

@@ -4,6 +4,7 @@ import { EventEmitter, once } from "node:events";
 import { setTimeout as delay } from "node:timers/promises";
 import { WebSocketServer } from "ws";
 import { goalFrame } from "./course-goal-frame.ts";
+import { menuPaths } from "./stream-watch.ts";
 
 export function showCourseDecisions(session, watch) {
   session.sent = (v, menuWallMs) => watch.update({
@@ -11,7 +12,7 @@ export function showCourseDecisions(session, watch) {
     shortGoal:v.shortGoal, levelGoal:v.aim, roomGoal:v.roomGoal, menuWallMs,
     hint:v.garyMenu?.hint ?? v.loopGuidance?.hint ?? null,
     suggested:v.noSuggestion ? null : v.garyMenu?.suggested ?? v.recommended,
-    orders:v.garyMenu?.orders ?? v.orders, choice:null,
+    orders:v.garyMenu?.orders ?? v.orders, paths:menuPaths(v, v.garyMenu), choice:null,
   });
   const play = session.takeTurn;
   session.takeTurn = (id, v, meta) => {

@@ -24,13 +24,12 @@ This is a research prototype. Expect rough edges.
 
 ## What you need
 
-- **Linux**, or **Windows** with a release download. It is developed on Fedora under WSL2; building from source is only tested on Linux.
-- **Rust**, a recent stable toolchain (the code uses the 2024 edition), and **Git**.
-- **SDL2 development libraries**: `SDL2-devel` on Fedora, `libsdl2-dev` on Debian and Ubuntu.
-- **Node.js 22.18 or newer**, with npm. The scripts are TypeScript run directly by Node.
-- **A browser** for the window.
+- **A computer running Linux or Windows** (64-bit, Intel or AMD).
 - **Your own Super Mario Bros. 3 ROM**: the US release, revision PRG1 ("Rev A"), as an iNES `.nes` file. The integration reads the game's memory at addresses specific to that revision and refuses any other. The SHA-256 of the file's contents after the 16-byte header is `959fdd32c71735d6fb2bd16a646d39f4ee65623273dd035e6a968e991bd13ef8`.
-- **Optionally, something that speaks the Neuro SDK.** See [Playing with an AI](#playing-with-an-ai).
+- **A browser** for the window.
+- **Optionally, something that speaks the Neuro SDK.** See [Playing with an AI](#playing-with-an-ai). Without one, the built-in mock player can play.
+
+That is all for a release download, which brings its own copies of everything else. Building from source needs more; see [Setting up from source](#setting-up-from-source).
 
 ## Download and run
 
@@ -47,8 +46,11 @@ The Windows download is new and has had little testing.
 
 ## Setting up from source
 
-Do this instead if you want to change the code.
+Do this instead if you want to change the code. It is only tested on Linux (developed on Fedora under WSL2). As well as the ROM and a browser, you need:
 
+- **Rust**, a recent stable toolchain (the code uses the 2024 edition), and **Git**.
+- **Node.js 22.18 or newer**, with npm. The scripts are TypeScript run directly by Node.
+- **SDL2 development libraries**: `SDL2-devel` on Fedora, `libsdl2-dev` on Debian and Ubuntu. They are only for the host's own game window, which the early prototypes use; see the note on building without it below.
 
 ```sh
 git clone https://github.com/quarkboy/super-neurio-3.git
@@ -71,6 +73,14 @@ A source checkout also builds the host's own SDL game window, which only the ear
 
 ## Running it
 
+From a release download:
+
+```sh
+./super-neurio-3 --mock            # Windows: super-neurio-3.cmd --mock
+```
+
+From a source checkout:
+
 ```sh
 npm run gary:campaign -- --mock
 ```
@@ -91,7 +101,7 @@ The panel also has two folded sections:
 
 For a streaming tool such as OBS, add the page as a browser source. `?sound` in the address turns sound on without a click, and `?hide=numbers,arrow` hides annotations.
 
-Useful options, after `--`:
+Useful options, after the launcher's name or after `npm run gary:campaign --`:
 
 | Option | Meaning |
 |---|---|

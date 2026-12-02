@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { menuPaths } from "./stream-watch.ts";
 import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync, copyFileSync } from "node:fs";
 import { join } from "node:path";
@@ -223,6 +224,9 @@ export async function openDeadlineCourse(
     get seen() {
       return root?.planningState().seen;
     },
+    carryOver() {
+      return root?.carryOver();
+    },
     get packet() {
       return root?.packet;
     },
@@ -239,6 +243,9 @@ export async function openDeadlineCourse(
       if (root) return;
       const entrance = await openDirectedCourse(shadow, search, stage, {
         ...options,
+        // The rehearsal learns on its own copy of what earlier visits found.
+        carried: options.carried && forkCopy(options.carried, new Map<unknown, unknown>([
+          [options.carried.history, options.carried.history.slice()], [options.topology, options.topology]])),
         deferLoopGuidance: true,
         log: () => {},
       });
@@ -345,6 +352,7 @@ export async function openDeadlineCourse(
         suggested: v.noSuggestion ? null : v.garyMenu?.suggested ?? v.recommended,
         menuWallMs: ms,
         orders: v.garyMenu?.orders ?? v.orders,
+        paths: menuPaths(v, v.garyMenu),
         choice: null,
       });
       if (!bytes) return;
@@ -386,6 +394,7 @@ export async function openDeadlineCourse(
       watch?.update({
         phase: "Playing",
         choice: String(meta?.selectedNumber ?? order),
+        replyMs: meta?.elapsedMs,
         last: "Gary chose " + (meta?.selectedNumber ?? order) + " · " +
           (v.garyMenu?.orders[meta?.selectedNumber] ?? v.orders[order]),
       });

@@ -1678,6 +1678,11 @@ pub fn linked_layout(start: &ControlDeck, path: &[LayoutEntrance], spot: Option<
 pub struct MapRoute {
     x: u8,
     y: u8,
+    // Which 256-pixel screen of a wide map the spot is on.
+    page: u8,
+    // The enterable places passed on the way, as [screen, x, y]. Only a search
+    // that walks through uncleared stages has any.
+    via: Vec<[u8; 3]>,
     steps: usize,
     immediate: bool,
     masks: Vec<u8>,
@@ -1689,52 +1694,99 @@ pub struct MapRoute {
 fn map_step(
     d: &Fork,
     seq: &[u8],
+    through: bool,
 ) -> Result<(Fork, Vec<u8>, Vec<[i32; 2]>, bool, bool), String> {
     let mut fork = d.clone();
-    let start_x = fork.bus().peek(0x79);
-    let start_y = fork.bus().peek(0x75);
+    // The game lets Mario walk past one uncleared stage while Jugem's Cloud is
+    // in use. Give every step of a "through" search that pass.
+    if through {
+        fork.wram_mut()[0x3f3] = 7;
+    }
+    // Where Mario stands, with the screen of a wide map he is on.
+    let spot = |f: &Fork| (f.bus().peek(0x77), f.bus().peek(0x79), f.bus().peek(0x75));
+    let camera = |f: &Fork| (f.bus().peek(0xfd), f.bus().peek(0x12));
+    // Map pixels: a wide map's screens lie side by side.
+    let point = |f: &Fork| {
+        let (page, x, y) = spot(f);
+        [i32::from(page) * 256 + i32::from(x) + 8, i32::from(y) + 16]
+    };
+    let ready = |f: &Fork| f.bus().peek(0x100) == 0xc0 && f.bus().peek(0x729) == 13 && f.bus().peek(0x7b) == 0;
+    let start = spot(&fork);
+    let start_camera = camera(&fork);
     let mut moved = false;
     let mut entered = false;
     let mut used = Vec::with_capacity(seq.len());
     let mut path = Vec::new();
-    for (idx, &mask) in seq.iter().enumerate() {
-        tick(&mut fork, mask)?;
+    let mut frames = 0usize;
+    // One frame of input. Returns true once the step is over: Mario entered
+    // something, or he moved and the map is waiting for input again.
+    let mut play = |fork: &mut Fork, mask: u8, used: &mut Vec<u8>, path: &mut Vec<[i32; 2]>,
+                    moved: &mut bool, entered: &mut bool| -> Result<bool, String> {
+        tick(fork, mask)?;
         used.push(mask);
-        let frames = idx + 1;
-        let b = fork.bus();
-        let mx = b.peek(0x79);
-        let my = b.peek(0x75);
+        frames += 1;
         if frames % 2 == 0 {
-            let pt = [i32::from(mx) + 8, i32::from(my) + 16];
+            let pt = point(fork);
             if path.last() != Some(&pt) {
                 path.push(pt);
             }
         }
+        let b = fork.bus();
         if b.peek(0x70a) != 0 || (frames > 4 && b.peek(0x100) != 0xc0) {
-            entered = true;
-            break;
+            *entered = true;
+            return Ok(true);
         }
-        if mx != start_x || my != start_y || b.peek(0x7b) != 0 {
-            moved = true;
+        if spot(fork) != start || b.peek(0x7b) != 0 {
+            *moved = true;
         }
-        if moved && b.peek(0x100) == 0xc0 && b.peek(0x729) == 13 && b.peek(0x7b) == 0 {
+        Ok(*moved && ready(fork))
+    };
+    let mut done = false;
+    for &mask in seq {
+        if play(&mut fork, mask, &mut used, &mut path, &mut moved, &mut entered)? {
+            done = true;
             break;
         }
     }
-    let end_pt = [
-        i32::from(fork.bus().peek(0x79)) + 8,
-        i32::from(fork.bus().peek(0x75)) + 16,
-    ];
+    // At the edge of the screen a wide map scrolls before Mario walks: the
+    // camera moved and he has not. Keep holding the direction until he sets
+    // off, then let him arrive.
+    let direction = seq.iter().copied().find(|mask| mask & 0xf0 != 0);
+    if let (false, false, false, Some(direction)) = (done, moved, entered, direction) {
+        if camera(&fork) != start_camera {
+            for _ in 0..240 {
+                if play(&mut fork, direction, &mut used, &mut path, &mut moved, &mut entered)? {
+                    done = true;
+                    break;
+                }
+                if moved {
+                    break;
+                }
+            }
+            for _ in 0..150 {
+                if done || !moved {
+                    break;
+                }
+                done = play(&mut fork, 0, &mut used, &mut path, &mut moved, &mut entered)?;
+            }
+            // The map scrolled and went nowhere: not a way on.
+            if !entered && !(moved && done) {
+                moved = false;
+            }
+        }
+    }
+    let end_pt = point(&fork);
     if path.last() != Some(&end_pt) {
         path.push(end_pt);
     }
     Ok((fork, used, path, moved, entered))
 }
 
-pub fn map_routes(d: &ControlDeck) -> Result<Vec<MapRoute>, String> {
+pub fn map_routes(d: &ControlDeck, through: bool) -> Result<Vec<MapRoute>, String> {
     let base = Fork::exact(d);
     let start_x = base.bus().peek(0x79);
     let start_y = base.bus().peek(0x75);
+    let start_page = base.bus().peek(0x77);
 
     let mut enter_seq = vec![0u8; 6];
     enter_seq.extend([1u8; 3]);
@@ -1750,28 +1802,32 @@ pub fn map_routes(d: &ControlDeck) -> Result<Vec<MapRoute>, String> {
         })
         .collect();
 
-    let mut visited: HashSet<(u8, u8)> = HashSet::new();
-    let mut found: HashSet<(u8, u8)> = HashSet::new();
+    let mut visited: HashSet<(u8, u8, u8)> = HashSet::new();
+    let mut found: HashSet<(u8, u8, u8)> = HashSet::new();
     let mut routes: Vec<MapRoute> = Vec::new();
-    let mut queue: VecDeque<(u8, u8, Fork, Vec<u8>, Vec<[i32; 2]>, usize)> =
+    let mut queue: VecDeque<(u8, u8, u8, Fork, Vec<u8>, Vec<[i32; 2]>, usize, Vec<[u8; 3]>)> =
         VecDeque::new();
 
-    visited.insert((start_x, start_y));
+    visited.insert((start_page, start_x, start_y));
     queue.push_back((
+        start_page,
         start_x,
         start_y,
         base,
         Vec::new(),
-        vec![[i32::from(start_x) + 8, i32::from(start_y) + 16]],
+        vec![[i32::from(start_page) * 256 + i32::from(start_x) + 8, i32::from(start_y) + 16]],
         0,
+        Vec::new(),
     ));
 
-    while let Some((nx, ny, deck, masks, path, steps)) = queue.pop_front() {
+    while let Some((np, nx, ny, deck, masks, path, steps, via)) = queue.pop_front() {
+        let mut beyond = via.clone();
         // Test pressing A to enter the current node.
-        if !found.contains(&(nx, ny)) {
-            let (end_d, used, step_path, _, entered) = map_step(&deck, &enter_seq)?;
+        if !found.contains(&(np, nx, ny)) {
+            let (end_d, used, step_path, _, entered) = map_step(&deck, &enter_seq, false)?;
             if entered {
-                found.insert((nx, ny));
+                beyond.push([np, nx, ny]);
+                found.insert((np, nx, ny));
                 let mut full_masks = masks.clone();
                 full_masks.extend(used);
                 let mut full_path = path.clone();
@@ -1783,6 +1839,8 @@ pub fn map_routes(d: &ControlDeck) -> Result<Vec<MapRoute>, String> {
                 routes.push(MapRoute {
                     x: nx,
                     y: ny,
+                    page: np,
+                    via: via.clone(),
                     steps,
                     immediate: false,
                     masks: full_masks,
@@ -1791,17 +1849,18 @@ pub fn map_routes(d: &ControlDeck) -> Result<Vec<MapRoute>, String> {
                 });
             }
         }
-        if visited.len() >= 40 {
+        if visited.len() >= 120 {
             continue;
         }
         // Explore all 4 cardinal directions.
         for seq in &dir_seqs {
-            let (end_d, used, step_path, moved, entered) = map_step(&deck, seq)?;
+            let (end_d, used, step_path, moved, entered) = map_step(&deck, seq, through)?;
             if !moved && !entered {
                 continue;
             }
             let ex = end_d.bus().peek(0x79);
             let ey = end_d.bus().peek(0x75);
+            let ep = end_d.bus().peek(0x77);
             let mut full_masks = masks.clone();
             full_masks.extend(used);
             let mut full_path = path.clone();
@@ -1811,10 +1870,12 @@ pub fn map_routes(d: &ControlDeck) -> Result<Vec<MapRoute>, String> {
                 }
             }
             if entered {
-                if found.insert((ex, ey)) {
+                if found.insert((ep, ex, ey)) {
                     routes.push(MapRoute {
                         x: ex,
                         y: ey,
+                        page: ep,
+                        via: beyond.clone(),
                         steps: steps + 1,
                         immediate: true,
                         masks: full_masks,
@@ -1822,8 +1883,8 @@ pub fn map_routes(d: &ControlDeck) -> Result<Vec<MapRoute>, String> {
                         memory: snapshot(&end_d),
                     });
                 }
-            } else if visited.insert((ex, ey)) {
-                queue.push_back((ex, ey, end_d, full_masks, full_path, steps + 1));
+            } else if visited.insert((ep, ex, ey)) {
+                queue.push_back((ep, ex, ey, end_d, full_masks, full_path, steps + 1, beyond.clone()));
             }
         }
     }

@@ -267,6 +267,9 @@ export async function openDirectedCourse(
     topology = readSectors(stage.id),
     seen = new SeenMemory(),
     checkpoint = undefined,
+    // What an earlier visit to this stage learned (see carryOver below). The
+    // game is already at the entrance again; this is the next life.
+    carried = undefined,
     deferLoopGuidance = false,
     onPreparationPhase = undefined as ((name: string) => void) | undefined,
     log = (_row) => {},
@@ -321,6 +324,18 @@ export async function openDirectedCourse(
   if (checkpoint) {
     restorePlanning(checkpoint.planning);
     ({witness,history,deaths,follow,followEvidence,attempt,frame,pending} = checkpoint);
+  } else if (carried) {
+    restorePlanning(carried.planning);
+    // As after a death inside a session: the level is back as it was, what was learned stays.
+    advisor = new StageRouteAdvisor();
+    sectors?.reset();
+    seekingShellGate = null;
+    seen.beginLife();
+    seen.observe(p);
+    history = carried.history;
+    deaths = carried.deaths;
+    attempt = carried.attempt + 1;
+    frame = carried.frame;
   } else seen.observe(p);
   const label = (key: string) => {
     if (!roomNames.has(key)) roomNames.set(key, "room " + (roomNames.size + 1));
@@ -1349,6 +1364,10 @@ export async function openDirectedCourse(
     get continuation() {return follow;},
     get continuationEvidence() {return followEvidence;},
     planningState,
+    /** Everything learned so far, for a later session that starts this stage again as the next life. */
+    carryOver() {
+      return {planning: planningState(), history: history.slice(), deaths, attempt, frame};
+    },
     checkpoint() {
       return {packet:p, planning:planningState(), witness, history:history.slice(),
         deaths, follow, followEvidence, attempt, frame, pending};

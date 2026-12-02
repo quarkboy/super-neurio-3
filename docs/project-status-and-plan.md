@@ -38,6 +38,64 @@ Random enemies are sampled less. Beside an active RNG actor the director now run
 
 To watch Gary use the verified planner, run this from the project root in Fedora WSL with the native host, ROM and Gary profile ready. Open the watch window and click **Enable sound**. It shows the current target arrow, the menu and the chosen input. Each saved replay lets you inspect the same decision alongside its predicted and actual trajectory. [Watch window](http://127.0.0.1:4183/)
 
+## Continuous play
+
+`npm run gary:campaign` plays one unbroken game through the stream window: power-on, title, world map, each stage Mario enters, and back to the map after a clear or a lost life. Nothing is reloaded between stages, so lives, power-ups, cards and the map carry on as the game keeps them. A game over takes Continue, up to three times.
+
+The command starts the window's server and the game, and waits at the title screen. Everything else is done in [the window](http://127.0.0.1:4183/):
+
+- **Who plays**: the Neuro SDK, or the mock player.
+- **Neuro SDK address**: where to connect. It starts as `NEURO_SDK_WS_URL` or `--sdk=`.
+- **Starting world**: 1 to 8. A later world starts on that world's map.
+- **Starting lives**: 1 to 99.
+- **Start game** leaves the title screen and, for the SDK, connects first. A failed connection is reported in the panel and the game stays at the title screen.
+- **Full reset** throws away the game in progress, closes the SDK connection and returns to the title screen with a fresh game. The server keeps running.
+
+The panel's **On-screen annotations** section turns each overlay on the picture on or off: move paths, the paths of moves not chosen, move numbers, the goal arrow and the waiting message. The choice is kept per browser; `?hide=paths,others,numbers,arrow,wait` in the address sets it for a page that cannot be clicked.
+
+The panel's **Timing** section can be changed at any time, also while a game runs:
+
+- **Top speed** (at most 100%) and **slowest speed**: playback runs at the top speed with a healthy buffer and slows toward the slowest as it empties.
+- **Slow down below**, **resume after a pause at**, **buffer limit** and **hold before each life**, in seconds.
+- **When the stream is about to pause for a move**: wait for the answer (the stream pauses), make move 1, make a random move, or have Mario wait 30 frames with no buttons held, each without waiting for the answer. It acts when the buffer falls below the level given beside it, and only on stage moves, never on the map. Once that happens, decisions go on being made automatically, without asking, until the buffer is back to a second level (4 seconds by default), so that she then has time to answer. Only one force is ever out: Gary queues forces and answers each in turn, so forcing every automatic decision leaves her further behind with each one. The late answer to the force still out is accepted with the note "Decision N was made for you (move K) because the stream was about to pause", never played, and the current decision is then forced; the next decision's state says the same. `--auto-pick=first|random|wait`, `--auto-pick-below=` and `--auto-pick-until=` set the starting values. The panel and the run's result count the moves made this way.
+
+`--mock`, `--world`, `--lives` and `--sdk` set what the panel starts out showing. `--start` begins at once without the button, `--once` ends the process with the game, and `--no-stream` runs with no window (and implies both).
+
+- **Gary's connection.** One connection for the whole game, following the SDK's best practices: `startup` once, a stable set of actions that changes only on arriving at the map and on entering a stage, every action answered (unknown or untimely ones with a failure), and each answer sent as soon as the action is known to be valid, before the game acts on it. What the action then did opens the next decision. [Connection](../scripts/gary-link.ts) · [map turn](../scripts/gary-map.ts) · [stage turn](../scripts/gary-level.ts)
+- **Map decisions.** On the map Gary has four actions: `mario_list_items` (what Mario carries, numbered, and what each does), `mario_use_item` (use the item with that number), `mario_list_places` (the places Mario can walk to and enter from where he stands, numbered) and `mario_go_to` (walk to the place with that number and enter, which ends the map turn). A number with no entry fails with the current list. The stream panel shows the places and items, and the walking routes on the map picture.
+- **Stage decisions with Gary.** Inside a stage there is one action, `mario_move`. Every force carries a decision number that runs on through the whole game; `mario_move` takes that decision number and the number of a move from the list. A move for an earlier decision, sent late or twice, is refused with "You already chose a move for decision N" and the current list. `--silent-moves` forces these without asking Gary to speak about each one.
+- **What Gary is told in a stage.** Each decision's state opens with Mario's condition stated outright: his form, and when they apply, that he is swimming, invincible (with seconds left), under a running P-switch, flying or able to take off, or carrying a shell. Things that happen become short context messages: entering the stage (silent), and, open for him to speak about, an enemy stomped or defeated (watched frame by frame, with boss stomps counted out of three), a power-up collected, a hit, a P-switch pressed, entering or leaving water, a lost life and a clear. Mock runs record the same condition and events in `turns.jsonl`.
+- **Chasing the airship.** When Mario loses a life on the airship it flies to another spot on the map. On his return to the map the player is told once, as context open for speech: "The airship escaped! It flew off and is now waiting elsewhere on this map. World 1-5 is in the way and must be cleared to reach it." The same line, without the first sentence, stays in the map's state until the airship is reached. The stages in the way are found by a second flood fill that walks past uncleared stages the way Jugem's Cloud does and notes each one passed; Toad Houses and Spade Panels are left out, since Mario can walk by them. The airship appears on the list of places as "Airship" once he can walk to it, and is entered there directly, without the king's room.
+- **Reachable places.** The host finds them by flood fill with the game itself: from Mario's spot it tries each direction on a copy of the game and carries on from wherever he comes to rest. Locks, rocks, bridges, cleared panels and a cloud in use behave as they really do, on every world's map.
+- **Items.** An item is used through the map's own item panel. The game decides whether it can be used here; a refused item (a Hammer with no rock beside Mario) stays in the inventory. The Warp Whistle is refused for now.
+- **Stage decisions.** Each visit to a stage is one course session with a single life. A later visit to the same stage starts as the next life of that course, with everything the earlier visits learned: deaths, connections to avoid, rooms and items seen, and the turn history. It is dropped once the stage is cleared.
+- **Other options.** `--max-turns` caps decisions per visit, `--think-ms` and `--first` shape the mock, and every `--stream-*` option applies.
+- **Records.** `campaign.jsonl` has one line per visit, `turns.jsonl` one per decision, `result.json` the totals.
+
+[Campaign loop](../scripts/campaign-play.ts) · [front end](../scripts/gary-campaign.ts)
+
+## Buffered stream window
+
+The stream window plays the game back from a buffer while the game itself runs ahead. The game runs headless as fast as it can and still stops for every decision. Each frame it makes, with its sound, joins a queue, and the page plays the queue on its own clock.
+
+- **Speed.** `--stream=0.5` plays at half speed. Sound is stretched to match, at its normal pitch.
+- **Slowing down.** Below 4 seconds of buffer the playback slows in a straight line, down to half the set speed when the buffer is empty. The speed changes by at most 15% of the set speed each second.
+- **Stalls.** An empty buffer stops playback until 2 seconds are buffered again. The menu being decided shows meanwhile.
+- **Before each life.** The first picture of a life is held for 2.5 seconds to build the buffer.
+- **Full buffer.** The game waits once 20 seconds are buffered.
+- **Buffer meter.** The bar above the picture shows the seconds buffered out of the maximum, with a tick where slowing starts. It turns amber below that tick and red during a stall.
+- **Move paths.** The forecast path of every numbered move is drawn on the picture with its number at the end. Once the choice is known, the chosen path is thick and the rest fade. A dashed path is a move forecast as dangerous.
+
+Each of these has an option: `--stream-low`, `--stream-floor`, `--stream-slew`, `--stream-resume`, `--stream-hold-ms` and `--stream-max`. On the mock, `--think-scale=0.4` multiplies every decision delay, to stand in for a faster model. A run prints a summary and writes it, with a half-second trace of buffer and speed, to `stream.json` and `stream.jsonl` in its run directory. "Produced" in the summary is game seconds made per second of the run, the fastest speed that could never stall.
+
+```
+npm run gary:course -- --stage=1-1 --stream=0.5          # with Gary; add --wait-for-viewer to start when the page opens
+npm run gary:mock -- --world=1 --stage=1-1 --stream=0.5 --think-ms=1500-4000   # no model; the mock waits that long per decision
+```
+
+`--think-ms` also takes a `turns.jsonl` from a real run and draws its delays from the reply times recorded there. Open [the stream window](http://127.0.0.1:4183/) and click **Enable sound**; `/?sound` turns sound on by itself where the browser allows it, as an OBS browser source does. [Stream server](../scripts/stream-watch.ts) · [page](../web/stream-watch.html) · [sound stretcher](../service/time-stretch.ts)
+
+
 ```sh
 npm run gary:course -- --stage=2-airship --verified-menu --watch
 ```

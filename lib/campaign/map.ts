@@ -1,7 +1,8 @@
 // The world map between stages: what Mario carries, using an item, and the
 // places he can walk to and enter from where he stands.
-import { stages, transitPairs, type Stage } from "./stages.ts";
-import { CART, RAM, cart, ram } from "../smb3/memory.ts";
+
+import { CART, cart, RAM, ram } from "../smb3/memory.ts";
+import { type Stage, stages, transitPairs } from "./stages.ts";
 
 const ITEMS: Record<number, [string, string]> = {
   1: ["Super Mushroom", "makes Mario big"],

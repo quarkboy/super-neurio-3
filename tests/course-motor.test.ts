@@ -1,29 +1,43 @@
 import assert from "node:assert/strict";
-import test from "node:test";
 import { createHash } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { join } from "node:path";
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { openEncounterHost } from "../scripts/encounter-host.ts";
-import { enterWorld1Course } from "../scripts/world1-courses.ts";
+import { join } from "node:path";
+import test from "node:test";
+import { prepareEntrances } from "../lib/campaign/entrances.ts";
+import { stages } from "../lib/campaign/stages.ts";
+import { stepGoal, targetExitCount } from "../lib/course/goals.ts";
+import { openEncounterHost } from "../lib/emulator/host.ts";
 import {
   bossObjective,
   CourseAtlas,
   courseRngSamples,
   evasiveJumps,
+  fixedRoom,
   inCourseAnimation,
   menu,
   position,
   roomKey,
   SeenMemory,
-} from "../service/course-motor.ts";
-import { observe } from "../service/smb3.ts";
-import { rankedStageTargets } from "../service/stage-routes.ts";
-import { stepGoal, targetExitCount } from "../scripts/course-goals.ts";
+} from "../lib/planner/course-motor.ts";
 import {
   landingSurfaces,
   supportUnderMario,
-} from "../service/landing-motor.ts";
+} from "../lib/planner/landing-motor.ts";
+import { rankedStageTargets } from "../lib/planner/stage-routes.ts";
+import { observe } from "../lib/smb3/smb3.ts";
+
+async function enterStage(host, id) {
+  const stage = stages.find((s) => s.id === id);
+  assert.ok(stage, `Unknown stage ${id}`);
+  assert.equal((await prepareEntrances(host.dir, [stage])).size, 0);
+  mkdirSync(join(host.dir, "run"), { recursive: true });
+  copyFileSync(
+    join(host.dir, "entrances", id + ".state"),
+    join(host.dir, "run/world1.state"),
+  );
+  return host.next({ op: "load", slot: "world1" });
+}
 
 test("imminent enemies and sliding shells add first-frame jumps only on a closing course", () => {
   const r = Buffer.alloc(0x800);
@@ -150,7 +164,12 @@ test("fortress doors sharing a junction learn separate arrivals, including a loo
 test("the World 1 fortress records separate doors into and out of the spike room", async () => {
   const dir = mkdtempSync(join(tmpdir(), "fortress-doors-")), host = await openEncounterHost(dir);
   try {
-    let p = await enterWorld1Course(host, "course-1-fortress");
+    for (const [mask, frames] of [[0, 120], [8, 2], [0, 35], [8, 2], [0, 380], [128, 30], [0, 12], [16, 35], [0, 12]])
+      await host.next({ op: "step", mask, frames, preview: false });
+    await host.next({ op: "campaign_map_fixture", x: 96, y: 96 });
+    await host.next({ op: "step", mask: 0, frames: 4, preview: false });
+    await host.next({ op: "step", mask: 1, frames: 3, preview: false });
+    let p = await host.next({ op: "step", mask: 0, frames: 80, preview: false });
     const entry = roomKey(p), seen = new SeenMemory();
     const route = JSON.parse(readFileSync(new URL("./data/fortress-doors.json", import.meta.url), "utf8"));
     seen.observe(p);
@@ -312,7 +331,7 @@ test("Mario can still reach a stationary ledge after the archived frame-695 deck
   const dir = mkdtempSync(join(tmpdir(), "course-deck-")),
     host = await openEncounterHost(dir);
   try {
-    let packet = await enterWorld1Course(host, "course-1-4");
+    let packet = await enterStage(host, "1-4");
     const atlas = new CourseAtlas([packet]);
     for (const [mask, frames] of frame695Approach)
       packet = await host.next({ op: "step", mask, frames, preview: false });
@@ -363,11 +382,14 @@ test("1-4 preloads its card room without advancing Mario and exposes an executab
   const dir = mkdtempSync(join(tmpdir(), "course-atlas-")),
     host = await openEncounterHost(dir);
   try {
-    const start = await enterWorld1Course(host, "course-1-4");
-    const atlas = new CourseAtlas([
-      start,
-      ...(await host.next({ op: "course_atlas" })).rooms,
-    ]);
+    const start = await enterStage(host, "1-4");
+    const portal = fixedRoom(start).portals.find((p) => p.junction === 3);
+    assert.ok(portal);
+    const linked = (await host.next({
+      op: "linked_layout",
+      path: [{ x: portal.x, y: portal.y, junction: portal.junction }],
+    })).rooms.map((r) => ({ ...r, junction: portal.junction }));
+    const atlas = new CourseAtlas([start, ...linked]);
     assert.ok(atlas.stats().some((r) => r.goal?.name === "goal card"));
     const room = atlas.room(start);
     assert.equal(room.width, 2048);
@@ -411,7 +433,7 @@ test("scroll-window menus report moving-deck follow-ups and distinguish unrecove
   const dir = mkdtempSync(join(tmpdir(), "course-deck-follow-")),
     host = await openEncounterHost(dir);
   try {
-    let packet = await enterWorld1Course(host, "course-1-4");
+    let packet = await enterStage(host, "1-4");
     const atlas = new CourseAtlas([packet]);
     for (const [mask, frames] of frame695Approach)
       packet = await host.next({ op: "step", mask, frames, preview: false });
@@ -448,7 +470,7 @@ test("seen-only mode masks unseen off-screen outcomes and remembers explored are
   const dir = mkdtempSync(join(tmpdir(), "course-seen-only-")),
     host = await openEncounterHost(dir);
   try {
-    const start = await enterWorld1Course(host, "course-1-3");
+    const start = await enterStage(host, "1-3");
     const atlas = new CourseAtlas([start]);
     const room = atlas.room(start);
     const seen = new SeenMemory();
@@ -501,7 +523,7 @@ test("adaptive rngSamples and noLookahead skip multi-seed fan-out when no enemie
     host2 = await openEncounterHost(dir2);
   try {
     // 1-3 entrance has no RNG enemy (only deterministic walkers): adaptive RNG drops to 1 seed and noLookahead skips follow-ups.
-    const calm = await enterWorld1Course(host, "course-1-3");
+    const calm = await enterStage(host, "1-3");
     const calmAtlas = new CourseAtlas([calm]);
     const mCalm = await menu(host, calm, calmAtlas.room(calm), null, true, null, 4, true);
     assert.equal(mCalm.effectiveRngSamples, 1);
@@ -512,7 +534,7 @@ test("adaptive rngSamples and noLookahead skip multi-seed fan-out when no enemie
     }
 
     // Hammer Bro arena has an active RNG enemy (0x81): adaptive RNG runs all 4 seeds.
-    const hb = await enterWorld1Course(host2, "course-1-hammer-bro");
+    const hb = await enterStage(host2, "1-hammerbro-1");
     const hbAtlas = new CourseAtlas([hb]);
     const mHb = await menu(host2, hb, hbAtlas.room(hb), null, true, null, 4, true);
     assert.equal(mHb.effectiveRngSamples, 4);
@@ -532,7 +554,7 @@ test("bonus tile-matching game (tileset 16) exposes active controls instead of o
   const dir = mkdtempSync(join(tmpdir(), "course-bonus-game-")),
     host = await openEncounterHost(dir);
   try {
-    const start = await enterWorld1Course(host, "course-1-3");
+    const start = await enterStage(host, "1-3");
     const atlas = new CourseAtlas([start]);
     const room = atlas.room(start);
     const rSpade = Buffer.from(start.ram, "base64");
@@ -560,7 +582,7 @@ test("course menu reports Mario form, visible ? blocks, and aimed ? block bump m
   const dir = mkdtempSync(join(tmpdir(), "course-qblock-")),
     host = await openEncounterHost(dir);
   try {
-    let p = await enterWorld1Course(host, "course-1-1");
+    let p = await enterStage(host, "1-1");
     const atlas = new CourseAtlas([p]);
     const seen = new SeenMemory();
     for (const [mask, frames] of [[128 | 2, 42], [128 | 2 | 1, 20], [128 | 2, 34], [0, 30]]) {

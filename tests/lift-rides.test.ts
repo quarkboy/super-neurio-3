@@ -1,6 +1,6 @@
-import test from "node:test";
 import assert from "node:assert/strict";
-import { HAZARD, HIDDEN, buildSectors, dropFooting, isRide, sectorRoute } from "../service/platform-sectors.ts";
+import test from "node:test";
+import { buildSectors, dropFooting, HAZARD, HIDDEN, isRide, sectorRoute } from "../lib/planner/platform-sectors.ts";
 
 // A 16-column shaft: floor on the bottom row, a steerable lift at columns 4-5 of row 15,
 // and a band of spikes on row 6 with a gap over columns 9-11.

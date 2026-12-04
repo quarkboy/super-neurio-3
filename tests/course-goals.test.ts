@@ -1,12 +1,12 @@
-import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import test from "node:test";
 import { runInNewContext } from "node:vm";
-import { roomKey, SeenMemory } from "../service/course-motor.ts";
-import { brickGoal, levelGoal, progressRating, roomGoals, stepGoal, targetExitCount, verifiedGoalExit } from "../scripts/course-goals.ts";
-import { stages } from "../scripts/campaign-stages.ts";
-import { CourseGoalContext } from "../scripts/gary-course-menu.ts";
-import { goalFrame } from "../scripts/course-goal-frame.ts";
+import { stages } from "../lib/campaign/stages.ts";
+import { CourseGoalContext } from "../lib/course/course-menu.ts";
+import { brickGoal, levelGoal, progressRating, roomGoals, stepGoal, targetExitCount, verifiedGoalExit } from "../lib/course/goals.ts";
+import { roomKey, SeenMemory } from "../lib/planner/course-motor.ts";
+import { goalFrame } from "../lib/stream/goal-frame.ts";
 
 test("room and level goals refresh independently across entries and SDK reconnects", () => {
   const ctx = new CourseGoalContext();

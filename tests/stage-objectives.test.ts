@@ -1,9 +1,9 @@
-import test from "node:test";
 import assert from "node:assert/strict";
-import { stageCombat } from "../service/stage-combat.ts";
-import { EntranceMemory, hasDoorFooting, lowerPassage, stageDistances, stageTile, unexploredLedges } from "../service/stage-routes.ts";
-import { CourseAtlas, position, usedSuspendedDoor, verticalStageRoom } from "../service/course-motor.ts";
-import { screenGoal } from "../scripts/search-stage.ts";
+import test from "node:test";
+import { CourseAtlas, position, usedSuspendedDoor, verticalStageRoom } from "../lib/planner/course-motor.ts";
+import { screenGoal } from "../lib/planner/search-stage.ts";
+import { stageCombat } from "../lib/planner/stage-combat.ts";
+import { EntranceMemory, hasDoorFooting, lowerPassage, stageDistances, stageTile, unexploredLedges } from "../lib/planner/stage-routes.ts";
 
 function memory() {
   const r = Buffer.alloc(2048), c = Buffer.alloc(8192);

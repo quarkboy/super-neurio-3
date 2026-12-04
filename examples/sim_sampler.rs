@@ -9,7 +9,7 @@ use tetanes_core::{
     memory::RamState,
 };
 
-#[path = "../src/course_probe/vblank.rs"]
+#[path = "../src/probe/vblank.rs"]
 #[allow(dead_code)]
 mod vblank;
 
@@ -63,7 +63,7 @@ fn main() {
         .map(|l| usize::from_str_radix(l.split('-').next().unwrap(), 16).unwrap())
         .unwrap();
 
-    let act = SigAction { handler: on_prof as usize, mask: [0; 16], flags: 4 | 0x1000_0000, restorer: 0 };
+    let act = SigAction { handler: on_prof as *const () as usize, mask: [0; 16], flags: 4 | 0x1000_0000, restorer: 0 };
     let timer = ITimerVal { interval: [0, 250], value: [0, 250] };
     unsafe {
         sigaction(27, &act, std::ptr::null_mut());

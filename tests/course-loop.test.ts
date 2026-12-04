@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { approachState, untriedEntrance } from "../service/course-loop.ts";
-import { position, roomKey } from "../service/course-motor.ts";
-import { presentMenu } from "../scripts/course-decision-menu.ts";
+import { presentMenu } from "../lib/course/decision-menu.ts";
+import { approachState, untriedEntrance } from "../lib/planner/course-loop.ts";
+import { position, roomKey } from "../lib/planner/course-motor.ts";
 
 function packet() {
   const ram = Buffer.alloc(2048);

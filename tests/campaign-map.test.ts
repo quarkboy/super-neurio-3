@@ -4,14 +4,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { WebSocketServer } from "ws";
-import { airshipLine, inventory, mapPlaces, mapReady, marioForm, useItem } from "../scripts/campaign-map.ts";
-import { boardAirship } from "../scripts/campaign-entrances.ts";
-import { openEncounterHost } from "../scripts/encounter-host.ts";
-import { openGaryLink } from "../scripts/gary-link.ts";
-import { conditions, enemyWatch, events, levelActions, playLevelWithGary } from "../scripts/gary-level.ts";
-import { chooseMapWithGary, mapActions } from "../scripts/gary-map.ts";
-import { hostPath } from "../service/host-path.ts";
-import { findRom } from "../service/rom.ts";
+import { boardAirship } from "../lib/campaign/entrances.ts";
+import { airshipLine, inventory, mapPlaces, mapReady, marioForm, useItem } from "../lib/campaign/map.ts";
+import { openEncounterHost } from "../lib/emulator/host.ts";
+import { hostPath } from "../lib/emulator/host-path.ts";
+import { findRom } from "../lib/emulator/rom.ts";
+import { conditions, enemyWatch, events, levelActions, playLevelWithGary } from "../lib/sdk/gary-level.ts";
+import { openGaryLink } from "../lib/sdk/gary-link.ts";
+import { chooseMapWithGary, mapActions } from "../lib/sdk/gary-map.ts";
 
 // Some tests here play the real game; without a ROM and a built host they are skipped.
 const game = (() => {
@@ -26,9 +26,9 @@ const needsGame = { skip: game ? false : "needs your ROM and the built game host
 test("items are used from the map's item panel, and a refused item is kept", needsGame, async () => {
   const dir = mkdtempSync(join(tmpdir(), "map-items-"));
   mkdirSync(join(dir, "run"));
-  const host = await openEncounterHost(dir, null, true, "deferred");
+  const host = await openEncounterHost(dir, true, "deferred");
   try {
-    let packet;
+    let packet: any;
     const step = async (mask: number) => (packet = await host.next({ op: "step", mask, frames: 1, preview: false }));
     for (const [mask, count] of [[0, 120], [8, 2], [0, 35], [8, 2], [0, 52]]) for (let i = 0; i < count; i++) await step(mask);
     for (let n = 0; n < 900 && !mapReady(packet); n++) await step(0);
@@ -47,7 +47,17 @@ test("items are used from the map's item panel, and a refused item is kept", nee
     assert.deepEqual(inventory(leaf.packet).map((item) => item.id), [11, 1, 1, 1, 1, 1, 1, 13]);
     assert.equal(marioForm(leaf.packet), "Raccoon Mario");
 
-    const view = await mapPlaces(host, leaf.packet, new Map());
+    // Fill all 28 slots (4 rows × 7 items) with a Tanooki Suit in slot 27 (row 4, col 7).
+    await host.next({ op: "inventory_fixture", items: [...Array(27).fill(1), 5] });
+    await step(0);
+    assert.equal(inventory(packet).length, 28);
+    assert.equal(inventory(packet)[27].name, "Tanooki Suit");
+    const tanooki = await useItem(step, packet, inventory(packet)[27]);
+    assert.equal(tanooki.ok, true, tanooki.message);
+    assert.equal(inventory(tanooki.packet).length, 27);
+    assert.equal(marioForm(tanooki.packet), "Tanooki Mario");
+
+    const view = await mapPlaces(host, tanooki.packet, new Map());
     assert.deepEqual(view.options.map((place) => [place.name, place.steps]), [["World 1-1", 2]]);
   } finally {
     host.close();
@@ -58,9 +68,9 @@ test("items are used from the map's item panel, and a refused item is kept", nee
 test("places on the next screen of a wide map are found, and the route there works", needsGame, async () => {
   const dir = mkdtempSync(join(tmpdir(), "map-edge-"));
   mkdirSync(join(dir, "run"));
-  const host = await openEncounterHost(dir, null, true, "deferred");
+  const host = await openEncounterHost(dir, true, "deferred");
   try {
-    let packet;
+    let packet: any;
     const step = async (mask: number) => (packet = await host.next({ op: "step", mask, frames: 1, preview: false }));
     for (const [mask, count] of [[0, 120], [8, 2], [0, 35], [8, 2], [0, 52]]) for (let i = 0; i < count; i++) await step(mask);
     await host.next({ op: "title_world_fixture", world: 2 });
@@ -90,9 +100,9 @@ test("places on the next screen of a wide map are found, and the route there wor
 test("an airship that flies off is found on the map, with the stages in the way", needsGame, async () => {
   const dir = mkdtempSync(join(tmpdir(), "map-airship-"));
   mkdirSync(join(dir, "run"));
-  const host = await openEncounterHost(dir, null, true, "deferred");
+  const host = await openEncounterHost(dir, true, "deferred");
   try {
-    let packet;
+    let packet: any;
     const step = async (mask = 0) => (packet = await host.next({ op: "step", mask, frames: 1, preview: false }));
     const ram = () => Buffer.from(packet.ram, "base64");
     for (const [mask, count] of [[0, 120], [8, 2], [0, 35], [8, 2], [0, 52]]) for (let i = 0; i < count; i++) await step(mask);
@@ -234,7 +244,7 @@ test("a wait handed the same give-up promise as an earlier wait is not disarmed 
   const gary = await standIn([]);
   const link = await openGaryLink({ url: gary.url, timeoutMs: 5000 });
   try {
-    let giveUp;
+    let giveUp: any;
     const promise = new Promise((resolve) => (giveUp = resolve));
     await link.setActions(levelActions);
     setTimeout(() => gary.act("mario_move", { decision: 1, number: 1 }), 30);
@@ -327,9 +337,9 @@ test("Gary plays a map turn and a stage on one connection, changing actions only
 });
 
 test("a map pipe is left by its far end from either side, and the list says what is beyond it", needsGame, async () => {
-  const { playCampaign } = await import("../scripts/campaign-play.ts");
-  const { openVerifiedCourse } = await import("../scripts/verified-course.ts");
-  const { numberedCourseMenu } = await import("../scripts/gary-course-menu.ts");
+  const { playCampaign } = await import("../lib/campaign/play.ts");
+  const { openVerifiedCourse } = await import("../lib/course/verified-course.ts");
+  const { numberedCourseMenu } = await import("../lib/course/course-menu.ts");
   const work = mkdtempSync(join(tmpdir(), "map-pipe-"));
   const seen: string[][] = [];
   try {

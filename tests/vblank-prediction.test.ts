@@ -3,10 +3,10 @@ import { copyFileSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { prepareEntrances } from "../scripts/campaign-entrances.ts";
-import { stages } from "../scripts/campaign-stages.ts";
-import { openEncounterHost } from "../scripts/encounter-host.ts";
-import { position } from "../service/course-motor.ts";
+import { prepareEntrances } from "../lib/campaign/entrances.ts";
+import { stages } from "../lib/campaign/stages.ts";
+import { openEncounterHost } from "../lib/emulator/host.ts";
+import { position } from "../lib/planner/course-motor.ts";
 
 test("prediction clocks skip VBlank waits and PPU dots only on speculative forks", async () => {
   const dir = mkdtempSync(join(tmpdir(), "vblank-forks-"));
@@ -26,7 +26,6 @@ test("prediction clocks skip VBlank waits and PPU dots only on speculative forks
       );
       const host = await openEncounterHost(
         path,
-        null,
         mode !== "exact",
         mode === "deferred" ? "deferred" : mode === "event-ppu",
       );

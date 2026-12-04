@@ -1,19 +1,19 @@
 import assert from "node:assert/strict";
-import test from "node:test";
 import { copyFileSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { prepareEntrances } from "../scripts/campaign-entrances.ts";
-import { stages } from "../scripts/campaign-stages.ts";
-import { openDirectedCourse } from "../scripts/directed-course.ts";
-import { openEncounterHost } from "../scripts/encounter-host.ts";
-import { fixedRoom, position } from "../service/course-motor.ts";
-import { motionPredictor } from "../service/motion-prediction.ts";
+import test from "node:test";
+import { prepareEntrances } from "../lib/campaign/entrances.ts";
+import { stages } from "../lib/campaign/stages.ts";
+import { openDirectedCourse } from "../lib/course/directed-course.ts";
+import { openEncounterHost } from "../lib/emulator/host.ts";
+import { fixedRoom, position } from "../lib/planner/course-motor.ts";
+import { motionPredictor } from "../lib/planner/motion-prediction.ts";
 
 test("ordinary pyramid motions from different subpixels agree with native movement", async () => {
   const dir = mkdtempSync(join(tmpdir(), "motion-prediction-"));
   const stage = stages.find((s) => s.id === "2-pyramid")!;
-  let host, probe;
+  let host: any, probe: any;
   try {
     assert.equal((await prepareEntrances(dir, [stage])).size, 0);
     mkdirSync(join(dir, "run"));
@@ -117,20 +117,22 @@ test("ordinary pyramid motions from different subpixels agree with native moveme
           null,
         );
       }
-      const moves = [
-        { kind: "wait", masks: Array(30).fill(0) },
-        ...[64, 128, 66, 130].map((mask) => ({
-          kind: "run",
-          masks: Array(12).fill(mask),
-        })),
-        ...[4, 9, 20, 30].flatMap((hold) =>
-          [0, 64, 128].map((dir) => ({
-            kind: "jump",
-            jump: true,
-            masks: [...Array(hold).fill(dir | 3), ...Array(80).fill(0)],
+      const moves = (
+        [
+          { kind: "wait", masks: Array(30).fill(0) },
+          ...[64, 128, 66, 130].map((mask) => ({
+            kind: "run",
+            masks: Array(12).fill(mask),
           })),
-        ),
-      ]
+          ...[4, 9, 20, 30].flatMap((hold) =>
+            [0, 64, 128].map((dir) => ({
+              kind: "jump",
+              jump: true,
+              masks: [...Array(hold).fill(dir | 3), ...Array(80).fill(0)],
+            })),
+          ),
+        ] as Array<{ kind: string; masks: number[]; jump?: boolean }>
+      )
         .map((move) => ({ move, estimate: predictor.predict(move) }))
         .filter((x) => x.estimate);
       const native = await host.next({

@@ -22,5 +22,5 @@ fi
 [[ "${SETUP_ONLY_SOURCES:-}" == 1 ]] && exit 0
 cargo build --locked
 npm ci
-# The last step plays a short check on your ROM. SKIP_ROM_CHECK=1 leaves it out.
-[[ "${SKIP_ROM_CHECK:-}" == 1 ]] || npm run practice
+# The last step checks the ROM and native host. SKIP_ROM_CHECK=1 leaves it out.
+[[ "${SKIP_ROM_CHECK:-}" == 1 ]] || npm run doctor

@@ -7,7 +7,7 @@ use tetanes_core::{
     memory::RamState,
 };
 
-#[path = "../src/course_probe/vblank.rs"]
+#[path = "../src/probe/vblank.rs"]
 #[allow(dead_code)]
 mod vblank;
 
@@ -20,7 +20,7 @@ fn frames(d: &mut ControlDeck, n: usize, fast: bool) {
         if fast {
             vblank::clock_frame(d).unwrap();
         } else {
-            d.clock_frame().unwrap();
+            let _ = d.clock_frame().unwrap();
         }
     }
 }
@@ -38,12 +38,12 @@ fn main() {
 
     // 1. Clone
     for _ in 0..50 {
-        std::hint::black_box(deck.clone());
+        let _ = std::hint::black_box(deck.clone());
     }
     let n = 2000;
     let t = Instant::now();
     for _ in 0..n {
-        std::hint::black_box(deck.clone());
+        let _ = std::hint::black_box(deck.clone());
     }
     println!("clone: {:.1} us each", ms(t) * 1000.0 / n as f64);
 

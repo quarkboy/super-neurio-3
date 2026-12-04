@@ -1,22 +1,4 @@
 import assert from "node:assert/strict";
-import test from "node:test";
-import {
-  buildSectors,
-  footingPlatform,
-  nearestPlatform,
-  repairSectors,
-  sectorRoute,
-} from "../service/platform-sectors.ts";
-import {
-  CourseSectorRoutes,
-  gatePickupCheck,
-  prepareSectors,
-  reachableShell,
-} from "../scripts/course-sectors.ts";
-import { EntranceMemory } from "../service/stage-routes.ts";
-import { stages } from "../scripts/campaign-stages.ts";
-import { prepareEntrances } from "../scripts/campaign-entrances.ts";
-import { openEncounterHost } from "../scripts/encounter-host.ts";
 import {
   copyFileSync,
   mkdirSync,
@@ -24,9 +6,27 @@ import {
   readFileSync,
   rmSync,
 } from "node:fs";
-import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { roomKey } from "../service/course-motor.ts";
+import { join } from "node:path";
+import test from "node:test";
+import { prepareEntrances } from "../lib/campaign/entrances.ts";
+import { stages } from "../lib/campaign/stages.ts";
+import { openEncounterHost } from "../lib/emulator/host.ts";
+import { roomKey } from "../lib/planner/course-motor.ts";
+import {
+  CourseSectorRoutes,
+  gatePickupCheck,
+  prepareSectors,
+  reachableShell,
+} from "../lib/planner/course-sectors.ts";
+import {
+  buildSectors,
+  footingPlatform,
+  nearestPlatform,
+  repairSectors,
+  sectorRoute,
+} from "../lib/planner/platform-sectors.ts";
+import { EntranceMemory } from "../lib/planner/stage-routes.ts";
 
 function shape(rows: string[]) {
   const types = { " ": 0, "=": 1, "#": 2, B: 3 };
@@ -129,7 +129,9 @@ test("a closed brick corridor has a capability gate; opening it merges platforms
   assert.equal(sectorRoute(d, a, b, 5, false)?.first?.shell, false);
   const changed = [2 * d.cols + 5, 3 * d.cols + 5],
     tiles = d.tiles.slice();
-  changed.forEach((i) => (tiles[i] = 0));
+  changed.forEach((i) => {
+    tiles[i] = 0;
+  });
   const opened = repairSectors(d, tiles, changed);
   assert.ok(sectorRoute(opened, a, b, 0, false, false, acquiring));
   for (const suit of [0, 1, 2, 3, 4, 5, 6])
@@ -224,7 +226,7 @@ test("a tall form can open a ceiling brick and land on the adjacent intact lip",
 
 test("the fixed Desert Land junction tables connect the inner pyramid to the goal-card side outside", async () => {
   const dir = mkdtempSync(join(tmpdir(), "smb3-sector-test-"));
-  let host;
+  let host: any;
   try {
     const stage = stages.find((s) => s.id === "2-pyramid")!;
     assert.equal((await prepareEntrances(dir, [stage])).size, 0);

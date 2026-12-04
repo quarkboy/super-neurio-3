@@ -1,6 +1,6 @@
-import test from "node:test";
 import assert from "node:assert/strict";
-import { EntranceMemory, VINE_BLOCK, VINE_TILE, grownVines, vineBlocks, vineTarget } from "../service/stage-routes.ts";
+import test from "node:test";
+import { EntranceMemory, grownVines, VINE_BLOCK, VINE_TILE, vineBlocks, vineTarget } from "../lib/planner/stage-routes.ts";
 
 // A two-screen room of open sky with a cloud ledge (a platform top) at row 9.
 function room() {

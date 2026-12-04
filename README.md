@@ -50,7 +50,6 @@ Do this instead if you want to change the code. It is only tested on Linux (deve
 
 - **Rust**, a recent stable toolchain (the code uses the 2024 edition), and **Git**.
 - **Node.js 22.18 or newer**, with npm. The scripts are TypeScript run directly by Node.
-- **SDL2 development libraries**: `SDL2-devel` on Fedora, `libsdl2-dev` on Debian and Ubuntu. They are only for the host's own game window, which the early prototypes use; see the note on building without it below.
 
 ```sh
 git clone https://github.com/quarkboy/super-neurio-3.git
@@ -60,7 +59,7 @@ mkdir -p roms && cp /path/to/your/game.nes roms/     # or set ROM_PATH in .env
 bash scripts/setup.sh
 ```
 
-The setup script downloads the [TetaNES](https://github.com/lukexor/tetanes) emulator core at a pinned commit, applies this project's patches to it, builds the game host, installs the Node dependencies and plays a short check on your ROM. Run it again after pulling changes.
+The setup script downloads the [TetaNES](https://github.com/lukexor/tetanes) emulator core at a pinned commit, applies this project's patches to it, builds the game host, installs the Node dependencies and runs `npm run doctor`. Run it again after pulling changes.
 
 Then check the installation and run the tests:
 
@@ -68,8 +67,6 @@ Then check the installation and run the tests:
 npm run doctor
 npm test
 ```
-
-A source checkout also builds the host's own SDL game window, which only the early prototypes use. `cargo build --no-default-features` leaves it out and needs no SDL.
 
 ## Running it
 
@@ -119,7 +116,7 @@ Useful options, after the launcher's name or after `npm run gary:campaign --`:
 | `--start` | Begin at once, without the Start button |
 | `--no-stream` | No window; play as fast as possible and print the results |
 
-The top of [scripts/gary-campaign.ts](scripts/gary-campaign.ts) lists the rest.
+The top of [cli/campaign.ts](cli/campaign.ts) lists the rest.
 
 ### ROM patches
 
@@ -132,8 +129,8 @@ Patches are meant for drawings. One that changes the game's program is applied w
 To make a patch from your own drawings, start from a template and draw over it:
 
 ```sh
-node scripts/sprite-patch.ts --set=small --template=run/small.png           # the sheet to edit, read from your ROM
-node scripts/sprite-patch.ts --set=small --sheet=art.png --out=patches/mine.ips   # the patch from the finished sheet
+node cli/sprite-patch.ts --set=small --template=run/small.png           # the sheet to edit, read from your ROM
+node cli/sprite-patch.ts --set=small --sheet=art.png --out=patches/mine.ips   # the patch from the finished sheet
 ```
 
 `--set` chooses what is drawn:
@@ -200,19 +197,19 @@ The integration follows the SDK's [best practices](https://github.com/VedalAI/ne
 ```
 
 - **Game host** ([src/](src/)): a Rust program around the TetaNES core. It plays the real game one frame at a time, saves and restores states, and runs many short "what if" plays on copies of the game. A second, logic-only core runs those forecasts much faster than the full emulator.
-- **Level maps** ([service/platform-sectors.ts](service/platform-sectors.ts), [scripts/course-sectors.ts](scripts/course-sectors.ts)): each stage's tiles are read from the game and turned into a graph of platforms and the jumps between them, for route finding.
-- **Director and explorer** ([scripts/directed-course.ts](scripts/directed-course.ts), [scripts/course-decision-menu.ts](scripts/course-decision-menu.ts)): at each decision they find a route, try candidate moves in the emulator, and build the numbered menu with what each move is forecast to do.
-- **Compound moves** ([scripts/compound-course.ts](scripts/compound-course.ts)): plays the top options ahead on copies of the game to make each one about two seconds long, and prepares the next menus while the AI thinks.
-- **Campaign runner** ([scripts/campaign-play.ts](scripts/campaign-play.ts), [scripts/campaign-map.ts](scripts/campaign-map.ts)): plays the whole game in order, including the world map, items and the airship chase.
-- **SDK side** ([scripts/gary-link.ts](scripts/gary-link.ts), [scripts/gary-map.ts](scripts/gary-map.ts), [scripts/gary-level.ts](scripts/gary-level.ts)): the connection and the actions listed above.
-- **Stream** ([scripts/stream-watch.ts](scripts/stream-watch.ts), [web/stream-watch.html](web/stream-watch.html), [service/time-stretch.ts](service/time-stretch.ts)): the buffer, the pacing, the pitch-preserving slow-down and the page.
+- **Level maps** ([lib/planner/platform-sectors.ts](lib/planner/platform-sectors.ts), [lib/planner/course-sectors.ts](lib/planner/course-sectors.ts)): each stage's tiles are read from the game and turned into a graph of platforms and the jumps between them, for route finding.
+- **Director and explorer** ([lib/course/directed-course.ts](lib/course/directed-course.ts), [lib/course/decision-menu.ts](lib/course/decision-menu.ts)): at each decision they find a route, try candidate moves in the emulator, and build the numbered menu with what each move is forecast to do.
+- **Compound moves** ([lib/course/compound-course.ts](lib/course/compound-course.ts)): plays the top options ahead on copies of the game to make each one about two seconds long, and prepares the next menus while the AI thinks.
+- **Campaign runner** ([lib/campaign/play.ts](lib/campaign/play.ts), [lib/campaign/map.ts](lib/campaign/map.ts)): plays the whole game in order, including the world map, items and the airship chase.
+- **SDK side** ([lib/sdk/gary-link.ts](lib/sdk/gary-link.ts), [lib/sdk/gary-map.ts](lib/sdk/gary-map.ts), [lib/sdk/gary-level.ts](lib/sdk/gary-level.ts)): the connection and the actions listed above.
+- **Stream** ([lib/stream/watch.ts](lib/stream/watch.ts), [web/stream-watch.html](web/stream-watch.html), [lib/stream/time-stretch.ts](lib/stream/time-stretch.ts)): the buffer, the pacing, the pitch-preserving slow-down and the page.
 
 "Gary" appears in many file and command names because the local Gary app stood in for Neuro during development.
 
 ## More to read
 
 - [Project status and plan](docs/project-status-and-plan.md): what works, measured results, and the details of continuous play and the stream.
-- [Developer guide](docs/developer-guide.md): the single-stage runners, replays, profiling, and the earlier prototypes.
+- [Developer guide](docs/developer-guide.md): architecture overview, logic core configuration, precomputation, mock/regression testing, and verification checks.
 - [docs/experiments/](docs/experiments/): write-ups of individual experiments.
 
 Other commands you may want:
@@ -221,11 +218,11 @@ Other commands you may want:
 |---|---|
 | `npm run gary:mock -- --world=1` | The mock plays every stage of a world, each from its own entrance, and prints a scorecard |
 | `npm run gary:regress` | A one-minute check of eight stages against a recorded baseline |
-| `npm run gary:course -- --stage=1-1 --stream=0.5` | One stage with an AI, using the older single-stage runner |
+| `npm run courses:precompute` | Precomputes static stage sector graphs under `run/course-sectors/` |
 
 ## Tests
 
-`npm test` runs everything. More than half of the test files need your ROM and the built game host; the rest run without either.
+`npm test` runs everything. More than half of the test files need your ROM and the built game host; the rest (`npm run test:norom`) run without either. Run `npm run typecheck`, `npm run lint`, and `cargo clippy --all-targets -- -D warnings` to verify types, lint rules, and Rust checks.
 
 ## Credits
 

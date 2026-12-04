@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { TimeStretch } from "../service/time-stretch.ts";
-import { openStreamWatch, targetSpeed } from "../scripts/stream-watch.ts";
+import { TimeStretch } from "../lib/stream/time-stretch.ts";
+import { openStreamWatch, targetSpeed } from "../lib/stream/watch.ts";
 
 function stretched(rate: number, hz: number) {
   const stretch = new TimeStretch(), hops: Float32Array[] = [];
@@ -10,10 +10,16 @@ function stretched(rate: number, hz: number) {
     const chunk = new Float32Array(734);
     for (let i = 0; i < chunk.length; i++, n++) chunk[i] = Math.sin((2 * Math.PI * hz * n) / 44100) > 0 ? 0.3 : -0.3;
     stretch.push(chunk);
-    for (let hop; (hop = stretch.pull(rate)); ) hops.push(hop);
+    for (;;) {
+      const hop = stretch.pull(rate);
+      if (!hop) break;
+      hops.push(hop);
+    }
   }
   const out = new Float32Array(hops.length * 512);
-  hops.forEach((hop, i) => out.set(hop, i * 512));
+  hops.forEach((hop, i) => {
+    out.set(hop, i * 512);
+  });
   return { out, fed: n };
 }
 const pitch = (x: Float32Array) => {

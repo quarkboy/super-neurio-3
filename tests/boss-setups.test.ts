@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { chooseStomp } from "../scripts/boss-setups.ts";
+import { chooseStomp } from "../lib/planner/boss-setups.ts";
 
 const boss = {x:160};
 const unavailable = {next:() => assert.fail("unexpected emulator probe")};
 const result = (survived, hits, damaged=0) => ({samples:8, survived, grounded:survived, boss_hits:hits, damaged, objectives:0});
-function menu() {
+function menu(): Record<string, any> {
   return {
     byId:new Map([
       ["jump",{masks:[1]}], ["wait",{masks:[0,0]}], ["tap",{masks:[64,64], follow:{masks:[3,2]}}],

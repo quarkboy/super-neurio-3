@@ -1,5 +1,5 @@
 # On every push and pull request: can a clean machine still build this, and do
-# the tests that need no ROM pass? Tests that play the game cannot run here.
+# typecheck, lint, Rust clippy, and no-ROM tests pass? Tests that play the game cannot run here.
 name: Check
 on:
   push:
@@ -16,7 +16,11 @@ jobs:
       - name: Emulator core, patched
         run: SETUP_ONLY_SOURCES=1 bash scripts/setup.sh
       - run: npm ci
-      - name: Game host, without the SDL window
-        run: cargo build --locked --no-default-features
+      - name: Game host build & unit tests
+        run: cargo build --locked && cargo test --locked
+      - name: Rust Clippy
+        run: cargo clippy --locked --all-targets -- -D warnings
+      - name: TypeScript typecheck & Biome lint
+        run: npm run typecheck && npm run lint
       - name: Tests that need no ROM
         run: npm run test:norom

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { applyIps, makeIps } from "../service/ips.ts";
-import { decodePng, encodePng } from "../service/png.ts";
+import { applyIps, makeIps } from "../lib/emulator/ips.ts";
+import { decodePng, encodePng } from "../lib/emulator/png.ts";
 
 test("an IPS patch writes its records and leaves the rest of the ROM alone", () => {
   const rom = Buffer.alloc(64, 0x11);

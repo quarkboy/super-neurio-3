@@ -3,9 +3,9 @@ import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { compoundText, shortLabel, type Chain } from "../scripts/compound-text.ts";
-import { hostPath } from "../service/host-path.ts";
-import { findRom } from "../service/rom.ts";
+import { type Chain, compoundText, shortLabel } from "../lib/course/compound-text.ts";
+import { hostPath } from "../lib/emulator/host-path.ts";
+import { findRom } from "../lib/emulator/rom.ts";
 
 const game = (() => {
   try {
@@ -30,9 +30,9 @@ test("a compound option reads as its first move, what follows, and where it all 
 });
 
 test("compound moves play out exactly as offered, and halve the decisions of World 1-1", needsGame, async () => {
-  const { playCampaign } = await import("../scripts/campaign-play.ts");
-  const { openCompoundCourse } = await import("../scripts/compound-course.ts");
-  const { numberedCourseMenu } = await import("../scripts/gary-course-menu.ts");
+  const { playCampaign } = await import("../lib/campaign/play.ts");
+  const { openCompoundCourse } = await import("../lib/course/compound-course.ts");
+  const { numberedCourseMenu } = await import("../lib/course/course-menu.ts");
   const work = mkdtempSync(join(tmpdir(), "compound-"));
   let decisions = 0, moves = 0, compound = 0, frames = 0;
   try {

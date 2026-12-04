@@ -2,7 +2,7 @@
 //! when it is enabled and can represent the live state, and on a headless
 //! clone of the exact emulator otherwise.
 use crate::logic_core::{LogicCore, Rom};
-use crate::{BUTTONS, course_probe::vblank};
+use crate::{BUTTONS, probe::vblank};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock, OnceLock};
 use tetanes_core::{
@@ -85,8 +85,8 @@ impl Peek for View<'_> {
 
 #[derive(Clone)]
 pub enum Fork {
-    Exact(ControlDeck),
-    Logic(LogicCore),
+    Exact(Box<ControlDeck>),
+    Logic(Box<LogicCore>),
 }
 
 impl Fork {
@@ -94,14 +94,14 @@ impl Fork {
     pub fn exact(deck: &ControlDeck) -> Self {
         let mut deck = deck.clone();
         deck.set_headless_mode(HeadlessMode::NO_VIDEO | HeadlessMode::NO_AUDIO);
-        Fork::Exact(deck)
+        Fork::Exact(Box::new(deck))
     }
 
     /// The fastest fork that can represent the live console.
     pub fn seed(deck: &ControlDeck) -> Self {
         let rom = ROM.get().filter(|_| !FORCE_EXACT.load(Ordering::Relaxed));
         match rom.and_then(|rom| LogicCore::from_deck(deck, rom)) {
-            Some(core) => Fork::Logic(core),
+            Some(core) => Fork::Logic(Box::new(core)),
             None => Self::exact(deck),
         }
     }

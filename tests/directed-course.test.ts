@@ -1,32 +1,50 @@
 import assert from "node:assert/strict";
-import test from "node:test";
 import {
   copyFileSync,
   mkdirSync,
   mkdtempSync,
-  readFileSync,
   rmSync,
-  writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { openEncounterHost } from "../scripts/encounter-host.ts";
-import { openDirectedCourse } from "../scripts/directed-course.ts";
-import { renderGaryCourse } from "../scripts/gary-course-replay.ts";
-import { decisionTimings } from "../service/decision-timing.ts";
-import { summarizeEmulatorProfile } from "../scripts/summarize-emulator-profile.ts";
-import { prepareScriptStart } from "../scripts/script-starts.ts";
-import { enterWorld1Course } from "../scripts/world1-courses.ts";
-import { stages } from "../scripts/campaign-stages.ts";
-import { evidence } from "../scripts/fixtures.ts";
-import { prepareEntrances } from "../scripts/campaign-entrances.ts";
-import { prepareSectors } from "../scripts/course-sectors.ts";
-import { SeenMemory, collectedPowerup } from "../service/course-motor.ts";
-import { stageTile } from "../service/stage-routes.ts";
-import { enrichQuick, quickMenu, presentMenu } from "../scripts/course-decision-menu.ts";
-import { progressRating, stepGoal } from "../scripts/course-goals.ts";
-import { earlierHandoffs, forecastStateHash } from "../service/handoff-safety.ts";
-import { canSkipQuickReview } from "../scripts/verified-course.ts";
+import test from "node:test";
+import { prepareEntrances } from "../lib/campaign/entrances.ts";
+import { stages } from "../lib/campaign/stages.ts";
+import { enrichQuick, presentMenu, quickMenu } from "../lib/course/decision-menu.ts";
+import { openDirectedCourse } from "../lib/course/directed-course.ts";
+import { progressRating, stepGoal } from "../lib/course/goals.ts";
+import { canSkipQuickReview } from "../lib/course/verified-course.ts";
+import { openEncounterHost } from "../lib/emulator/host.ts";
+import { collectedPowerup, SeenMemory } from "../lib/planner/course-motor.ts";
+import { prepareSectors } from "../lib/planner/course-sectors.ts";
+import { earlierHandoffs, forecastStateHash } from "../lib/planner/handoff-safety.ts";
+import { stageTile } from "../lib/planner/stage-routes.ts";
+import { evidence } from "../lib/smb3/state.ts";
+
+const gapApproach = [
+  [0, 41], [128, 30], [0, 4],
+  [130, 37], [131, 5], [130, 31], [131, 17], [130, 1], [131, 17], [130, 1],
+  [131, 5], [130, 85], [131, 17], [130, 55], [131, 17], [130, 1], [131, 17],
+  [130, 19], [131, 17], [130, 54],
+];
+
+async function enterStage(host, id) {
+  const stage = stages.find((s) => s.id === id);
+  assert.ok(stage, `Unknown stage ${id}`);
+  assert.equal((await prepareEntrances(host.dir, [stage])).size, 0);
+  mkdirSync(join(host.dir, "run"), { recursive: true });
+  copyFileSync(join(host.dir, "entrances", id + ".state"), join(host.dir, "run/world1.state"));
+  return host.next({ op: "load", slot: "world1" });
+}
+
+async function prepareEncounter(host, encounter) {
+  await enterStage(host, "1-1");
+  if (encounter === "goomba") return host.next({ op: "step", mask: 0, frames: 0 });
+  let pkt: any;
+  for (const [mask, frames] of gapApproach)
+    pkt = await host.next({ op: "step", mask, frames, preview: false });
+  return pkt;
+}
 
 test("an exhaustive quick miss expires from its original footing and yields to new evidence", () => {
   const miss = {key:"room and goal", turn:12, x:461, feet:240, camera:424, cameraY:0};
@@ -67,10 +85,10 @@ test("an airborne run returns control on the first predicted moving-deck contact
   mkdirSync(join(dir,"run"));
   mkdirSync(join(dir,"probe"));
   const live = await openEncounterHost(dir);
-  let probe;
+  let probe: any;
   try {
     probe = await openEncounterHost(join(dir,"probe"));
-    await enterWorld1Course(live,"course-1-4");
+    await enterStage(live, "1-4");
     // The first deck approach from the 59-decision clear, ending mid-jump.
     for (const [mask,frames] of [[130,1],[131,36],[130,21],[0,1],[131,32],[130,33],
       [66,17],[67,6],[66,3],[0,25],[130,9],[131,6],[130,3],[0,25],[130,1],[131,20]]) {
@@ -120,13 +138,13 @@ const lowerWallApproach = [[130,22],[131,36],[130,73],[16,55],[130,64],[66,1],[6
 test("at the recorded slope stall both menu paths recommend acquiring the downhill shell", async () => {
   const dir = mkdtempSync(join(tmpdir(),"pyramid-slope-pickup-"));
   const stage = stages.find(s => s.id === "2-pyramid")!;
-  let live,probe;
+  let live: any, probe: any;
   try {
     assert.equal((await prepareEntrances(dir,[stage])).size,0);
     mkdirSync(join(dir,"run")); mkdirSync(join(dir,"probe"));
     copyFileSync(join(dir,"entrances",stage.id+".state"),join(dir,"run/world1.state"));
-    live = await openEncounterHost(dir,null,true,"deferred");
-    probe = await openEncounterHost(join(dir,"probe"),null,true,"deferred");
+    live = await openEncounterHost(dir,true,"deferred");
+    probe = await openEncounterHost(join(dir,"probe"),true,"deferred");
     const topology = await prepareSectors(stage.id,live,await live.next({op:"load",slot:"world1"}));
     const seen = new SeenMemory();
     seen.observe(await live.next({op:"load",slot:"world1"}));
@@ -158,7 +176,7 @@ test("at the recorded slope stall both menu paths recommend acquiring the downhi
 test("the pyramid director sends Mario back for a previously seen shell source at the lower wall", async () => {
   const dir = mkdtempSync(join(tmpdir(), "director-remembered-shell-"));
   const stage = stages.find(s => s.id === "2-pyramid")!;
-  let live, probe;
+  let live: any, probe: any;
   try {
     assert.equal((await prepareEntrances(dir, [stage])).size, 0);
     mkdirSync(join(dir, "run")); mkdirSync(join(dir, "probe"));
@@ -188,7 +206,7 @@ test("the pyramid director sends Mario back for a previously seen shell source a
 test("a kick returns the first broken brick frame in both independent and shared forecasts", async () => {
   const dir = mkdtempSync(join(tmpdir(), "pyramid-shell-impact-"));
   const stage = stages.find(s => s.id === "2-pyramid")!;
-  let host;
+  let host: any;
   try {
     assert.equal((await prepareEntrances(dir, [stage])).size, 0);
     mkdirSync(join(dir, "run"));
@@ -231,7 +249,7 @@ test("a kick returns the first broken brick frame in both independent and shared
 test("at the pyramid wall the director recommends a safe approach to the upper platform", async () => {
   const dir = mkdtempSync(join(tmpdir(), "director-pyramid-wall-"));
   const stage = stages.find(s => s.id === "2-pyramid")!;
-  let live, probe;
+  let live: any, probe: any;
   try {
     assert.equal((await prepareEntrances(dir,[stage])).size,0);
     mkdirSync(join(dir,"run"), {recursive:true});
@@ -264,44 +282,11 @@ test("at the pyramid wall the director recommends a safe approach to the upper p
   } finally { live?.close(); probe?.close(); rmSync(dir,{recursive:true,force:true}); }
 });
 
-test("timing summaries count only measured turns, including zero-millisecond searches", () => {
-  const t = decisionTimings([
-    { elapsedMs: 250, routeSearchMs: 0 },
-    { elapsedMs: 750 },
-    { elapsedMs: 1000 },
-    { elapsedMs: 600 },
-  ]);
-  assert.equal(t.responseMs.median, 675);
-  assert.equal(t.responseMs.mean, 650);
-  assert.equal(t.responseMs.p90, 1000);
-  assert.equal(t.routeSearchMs.count, 1);
-  assert.equal(t.routeSearchMs.median, 0);
-  assert.equal(t.preparationMs, null);
-});
-
-test("emulator profile counts only executed prefixes of moves starting with the same seed", async () => {
-  const dir = mkdtempSync(join(tmpdir(),"course-timing-"));
-  try {
-    const events = [[0,0,2],[1,0,3],[0,1,2]].map(([move_index,index,frames]) => ({
-      kind:"move", move_index, index, frames, elapsed_ms:3, clock_ms:2,
-      slowest_frame:1, slowest_frame_ms:1,
-    }));
-    const row = {turn:1,batch:1,group:"candidates",host:"live",op:"probe_course",wallMs:4,
-      profile:{native_ms:3, reused_endpoints:0}, moves:[{masks:[2,3,8]},{masks:[2,3,9]}], simulations:events};
-    writeFileSync(join(dir,"phase-timings.jsonl"), JSON.stringify({turn:1,phases:{menu:5}})+"\n");
-    writeFileSync(join(dir,"emulator-trace.jsonl"), JSON.stringify(row)+'\n{"turn":2');
-    const report = await summarizeEmulatorProfile(dir,1);
-    assert.deepEqual(report.movePrefixWork.candidates,{frames:7,sharedFrames:2});
-    assert.equal(report.decisions[0].candidateMs,4);
-    assert.equal(report.kinds.move.elapsedMs,9);
-  } finally {rmSync(dir,{recursive:true,force:true});}
-});
-
 test("shared branches preserve RNG summaries, early landings, intermediate endpoints and cache reuse", async () => {
   const dir = mkdtempSync(join(tmpdir(),"prefix-branches-"));
   const host = await openEncounterHost(dir);
   try {
-    await prepareScriptStart(host,"goomba","A");
+    await prepareEncounter(host, "goomba");
     const long = [0,...Array(110).fill(1)];
     const proposals = [
       {masks:long,jump:true}, {masks:long,jump:false}, {masks:long.slice(0,10),jump:false},
@@ -343,7 +328,7 @@ test("landing pruning distinguishes room to stop, a skidding fall and a closing 
     const dir = mkdtempSync(join(tmpdir(), "landing-pruning-"));
     const live = await openEncounterHost(dir);
     try {
-      await prepareScriptStart(live, encounter, "A");
+      await prepareEncounter(live, encounter);
       const durations = encounter === "gap" ? [20] : [8, 50];
       const moves = durations.map(n => ({
         masks: Array(n).fill(130), jump: false, check_next: true, scroll_window: true,
@@ -353,12 +338,12 @@ test("landing pruning distinguishes room to stop, a skidding fall and a closing 
       const full = await live.next({op: "probe_course", profile: true, moves});
       if (encounter === "goomba") {
         const movingThreat = {...moves[1], first_known_escape:true};
-        const {forecasts:[escape]} = await live.next({op:"probe_course", profile:true, moves:[movingThreat]});
-        assert.ok(!escape.neutral_safe);
-        assert.equal(escape.neutral_death,full.forecasts[1].neutral_death);
-        assert.equal(escape.follow.partial,true);
-        assert.ok(escape.follow.masks.length);
-        assert.ok(escape.landing_profile.recipes < full.forecasts[1].landing_profile.recipes);
+        const {forecasts:[escapeMove]} = await live.next({op:"probe_course", profile:true, moves:[movingThreat]});
+        assert.ok(!escapeMove.neutral_safe);
+        assert.equal(escapeMove.neutral_death,full.forecasts[1].neutral_death);
+        assert.equal(escapeMove.follow.partial,true);
+        assert.ok(escapeMove.follow.masks.length);
+        assert.ok(escapeMove.landing_profile.recipes < full.forecasts[1].landing_profile.recipes);
       }
       const adaptive = await live.next({op: "probe_course", profile: true,
         moves: moves.map(m => ({...m, prune_resting: true}))});
@@ -381,12 +366,12 @@ test("landing pruning distinguishes room to stop, a skidding fall and a closing 
           if (encounter === "gap") {
             // Mario can still jump on the first frame before skidding off.
             assert.ok(f.follow.masks[0] & 1);
-            const [escape] = (await live.next({op:"probe_course", moves:[{
+            const [escapeMove] = (await live.next({op:"probe_course", moves:[{
               masks:[...moves[i].masks, ...f.follow.masks, ...Array(18).fill(0)],
               jump:false, rng_samples:1,
             }], summarize_rng:true})).forecasts;
-            assert.equal(escape.rng.survived,1);
-            assert.equal(escape.rng.damaged,0);
+            assert.equal(escapeMove.rng.survived,1);
+            assert.equal(escapeMove.rng.damaged,0);
           } else {
             assert.ok(f.follow.partial);
             assert.ok(f.landing_profile.recipes < 8);
@@ -408,7 +393,7 @@ test("cached course endpoints require the exact executed inputs, seed and live s
   const dir = mkdtempSync(join(tmpdir(), "course-endpoint-"));
   const host = await openEncounterHost(dir);
   try {
-    await prepareScriptStart(host, "goomba", "A");
+    await prepareEncounter(host, "goomba");
     const proposal = {masks: [0, ...Array(110).fill(1)], jump: true, rng_samples: 1};
     const probe = (move, endpoints, options = {}) => host.next({
       op: "probe_course", moves: [move], profile: true, endpoints, ...options,
@@ -501,7 +486,7 @@ test("an active Hammer Bro keeps the configured seed count for every offered act
   const live = await openEncounterHost(dir);
   const probe = await openEncounterHost(join(dir, "probe"));
   try {
-    await enterWorld1Course(live, "course-1-hammer-bro");
+    await enterStage(live, "1-hammerbro-1");
     await live.next({ op: "save", slot: "world1" });
     const stage = stages.find(s => s.id === "1-hammerbro-1")!;
     const session = await openDirectedCourse(live, probe, stage, { samples: 3, budget: 1 });
@@ -524,7 +509,7 @@ test("a director override retains the witnessed death across lives and invalidat
   const live = await openEncounterHost(dir),
     probe = await openEncounterHost(join(dir, "probe"));
   try {
-    await prepareScriptStart(live, "gap", "A");
+    await prepareEncounter(live, "gap");
     const falling = await live.next({ op: "step", mask: 130, frames: 36 });
     assert.equal(evidence(falling).dying, 0);
     await live.next({ op: "save", slot: "world1" });
@@ -562,38 +547,6 @@ test("a director override retains the witnessed death across lives and invalidat
     await session.takeTurn(wait, second);
     assert.ok(session.finished);
     assert.equal(session.won, false);
-    const archive = join(dir, "archive");
-    mkdirSync(archive);
-    writeFileSync(
-      join(archive, "session.json"),
-      JSON.stringify({ stage: stage.id }),
-    );
-    writeFileSync(
-      join(archive, "turns.jsonl"),
-      JSON.stringify(loss) + '\n{"turn":',
-    );
-    await renderGaryCourse(archive, join(dir, "run/world1.state"));
-    const preview = readFileSync(join(archive, "preview.html"), "utf8");
-    assert.match(preview, /"outcome":"Through decision 1\./);
-    writeFileSync(
-      join(archive, "result.json"),
-      JSON.stringify({ stage: stage.id, won: false }),
-    );
-    writeFileSync(
-      join(archive, "turns.jsonl"),
-      session.history.map((h) => JSON.stringify(h)).join("\n"),
-    );
-    await renderGaryCourse(archive, join(dir, "run/world1.state"));
-    const page = readFileSync(join(archive, "replay.html"), "utf8");
-    const [replay] = JSON.parse(page.match(/const runs=(.*);\n/)[1]);
-    assert.equal(replay.history[1].start, loss.frames + 1);
-    assert.equal(
-      replay.film.length,
-      session.history.reduce((frames, h) => frames + h.frames, 2),
-    );
-    assert.match(replay.video, /^data:video\/mp4;base64,/);
-    assert.doesNotMatch(replay.history[1].courseContext, /earlier takeoff/);
-    assert.match(replay.history[1].courseContext, /Recent lost lives/);
   } finally {
     live.close();
     probe.close();
@@ -606,7 +559,7 @@ test("the course director recalls two witnessed deaths when life three reaches t
   mkdirSync(join(dir, "probe"));
   const live = await openEncounterHost(dir), probe = await openEncounterHost(join(dir, "probe"));
   try {
-    await prepareScriptStart(live, "gap", "A");
+    await prepareEncounter(live, "gap");
     await live.next({op:"step",mask:130,frames:36});
     await live.next({op:"save",slot:"world1"});
     const stage = stages.find(s => s.id === "1-1");

@@ -4,15 +4,8 @@ version = "0.4.1"
 edition = "2024"
 publish = false
 
-[features]
-default = ["window"]
-# The host's own game window and sound (SDL2). Leave it out for a headless
-# build with no system libraries to install: --no-default-features.
-window = ["dep:sdl2"]
-
 [dependencies]
 tetanes-core = { path = "vendor/tetanes/tetanes-core" }
-sdl2 = { version = "0.38", optional = true }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 base64 = "0.22"

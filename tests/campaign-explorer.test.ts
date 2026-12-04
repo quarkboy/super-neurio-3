@@ -3,10 +3,10 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { CampaignWitness, replayStage, runTrial } from "../scripts/campaign-trial.ts";
-import { prepareEntrances } from "../scripts/campaign-entrances.ts";
-import { openEncounterHost } from "../scripts/encounter-host.ts";
-import { stages, transitPairs } from "../scripts/campaign-stages.ts";
+import { prepareEntrances } from "../lib/campaign/entrances.ts";
+import { stages, transitPairs } from "../lib/campaign/stages.ts";
+import { CampaignWitness, replayStage, runTrial } from "../lib/campaign/trial.ts";
+import { openEncounterHost } from "../lib/emulator/host.ts";
 
 test("fresh Giant Land map setup reproduces the autonomous 4-6 clear", async () => {
   const dir = mkdtempSync(join(tmpdir(), "campaign-replay-")), host = await openEncounterHost(dir);

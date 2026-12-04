@@ -1,41 +1,56 @@
-import test from "node:test";
 import assert from "node:assert/strict";
 import {
   appendFileSync,
-  mkdirSync,
   copyFileSync,
+  mkdirSync,
   mkdtempSync,
   rmSync,
 } from "node:fs";
-import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { createServer } from "node:http";
-import { once } from "node:events";
-import { WebSocketServer } from "ws";
+import { join } from "node:path";
+import test from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
-import { prepareEntrances } from "../scripts/campaign-entrances.ts";
-import { stages } from "../scripts/campaign-stages.ts";
-import { openEncounterHost } from "../scripts/encounter-host.ts";
-import { matchingPrefetch, openDeadlineCourse } from "../scripts/deadline-course.ts";
-import { openDirectedCourse } from "../scripts/directed-course.ts";
-import { prepareSectors } from "../scripts/course-sectors.ts";
-import { bonusMenu, enrichQuick, presentMenu, quickMenu } from "../scripts/course-decision-menu.ts";
-import { applyMasks } from "../scripts/search-stage.ts";
-import { fixedRoom } from "../service/course-motor.ts";
-import { matchGaryEvents } from "../scripts/gary-receipts.ts";
-import { trappedHandoff, witnessedRelease } from "../service/handoff-safety.ts";
-import { rankMenu } from "../scripts/course-decision-menu.ts";
-import { numberedCourseMenu } from "../scripts/gary-course-menu.ts";
-import { forcedScroll } from "../service/smb3.ts";
-import {findDeckDeparture} from "../scripts/deck-departure.ts";
-import {prepareLandingStart,movingStarts} from "../scripts/landing-starts.ts";
-import {position,standingDeckLabel} from "../service/course-motor.ts";
+import { prepareEntrances } from "../lib/campaign/entrances.ts";
+import { stages } from "../lib/campaign/stages.ts";
+import { numberedCourseMenu } from "../lib/course/course-menu.ts";
+import { matchingPrefetch, openDeadlineCourse } from "../lib/course/deadline-course.ts";
+import { bonusMenu, enrichQuick, presentMenu, quickMenu, rankMenu } from "../lib/course/decision-menu.ts";
+import { openDirectedCourse } from "../lib/course/directed-course.ts";
+import { openEncounterHost } from "../lib/emulator/host.ts";
+import { fixedRoom, position,standingDeckLabel} from "../lib/planner/course-motor.ts";
+import { prepareSectors } from "../lib/planner/course-sectors.ts";
+import {findDeckDeparture} from "../lib/planner/deck-departure.ts";
+import { trappedHandoff, witnessedRelease } from "../lib/planner/handoff-safety.ts";
+import { applyMasks } from "../lib/planner/search-stage.ts";
+import { forcedScroll } from "../lib/smb3/smb3.ts";
+
+const deckApproach = [
+  [130, 40], [131, 60], [0, 190], [131, 25], [0, 10], [131, 25], [0, 240],
+  [130, 10], [131, 40], [130, 25], [131, 45], [0, 30], [129, 30], [128, 90],
+  [0, 210], [130, 15], [131, 40], [128, 45], [0, 80], [131, 60], [128, 30],
+  [0, 170], [130, 10], [131, 50], [130, 30], [0, 20], [131, 40], [130, 30],
+  [0, 110], [130, 15], [131, 60], [0, 40], [130, 15], [131, 45], [128, 20],
+  [0, 30], [1, 60], [64, 40], [0, 40], [130, 30], [131, 30], [130, 3],
+  [131, 45], [0, 14],
+];
 
 test("deck departure search returns executable inputs from a different sinking-deck landmark", async () => {
   const work = mkdtempSync(join(tmpdir(),"deck-departure-test-"));
-  const host = await openEncounterHost(work,null,true,"deferred");
+  const host = await openEncounterHost(work,true,"deferred");
   try {
-    const p = await prepareLandingStart(host,movingStarts[5]);
+    const stage14 = stages.find((s) => s.id === "1-4")!;
+    assert.equal((await prepareEntrances(work, [stage14])).size, 0);
+    mkdirSync(join(work, "run"), { recursive: true });
+    copyFileSync(join(work, "entrances", "1-4.state"), join(work, "run/world1.state"));
+    let p = await host.next({ op: "load", slot: "world1" });
+    let remaining = 2287;
+    for (const [m, n] of deckApproach) {
+      if (!remaining) break;
+      const count = Math.min(remaining, n);
+      p = await host.next({ op: "step", mask: m, frames: count, preview: false });
+      remaining -= count;
+    }
+    assert.equal(remaining, 0);
     assert.equal(standingDeckLabel(p),"sinking deck");
     const cancelled = await findDeckDeparture({next(){assert.fail("cancelled branch probed");}},p,2000,8,()=>false);
     assert.equal(cancelled,undefined);
@@ -227,7 +242,7 @@ test("scroll menus publish endpoints before escapes and remember the edge on the
   const view = quickMenu(session,stage,null);
   const history = [{room:view.roomKey,attempt:1,from:view.from,approach:{
     died:true,fallOrigin:{x:8,feet:32,action:"coasted off the edge"}}}];
-  let active = true, calls = 0, shown;
+  let active = true, calls = 0, shown: any;
   await enrichQuick(view,{async next(cmd) {
     calls++;
     if (calls === 1) {
@@ -266,215 +281,10 @@ test("a few grounded frames before a hit cannot make a trap the recommended move
   }
 });
 
-test("Gary telemetry matches receipt, turn and chosen order across repeated action names", () => {
-  const force = (timestamp, state) => ({
-    timestamp,
-    data: {
-      game: { name: "Mario One Move" },
-      action_names: ["maneuver_t1"],
-      state,
-    },
-  });
-  const reply = (timestamp, order, tokens) => ({
-    timestamp,
-    data: {
-      toolCall: {
-        name: "maneuver_t1",
-        arguments: JSON.stringify({ data: { order } }),
-      },
-      metadata: {
-        response: {
-          model: "test",
-          usage: {
-            prompt_tokens: tokens,
-            completion_tokens: 4,
-            prompt_tokens_details: { cached_tokens: 2 },
-          },
-        },
-      },
-    },
-  });
-  const events = {
-    forces: [force(5, "current"), force(13, "old"), force(20, "current")],
-    registrations: [19, 10].map(timestamp => ({timestamp, data: {
-      game: { name: "Mario One Move" }, actions: [{name: "maneuver_t1"}],
-    }})),
-    incoming: [{timestamp: 19, data: {
-      game: { name: "Mario One Move" },
-      msg: {data: {action_names: ["maneuver_t1"], state: "current"}},
-    }}],
-    replies: [
-      reply(8, "jump", 900),
-      reply(15, "jump", 800),
-      reply(22, "wait", 700),
-      reply(25, "jump", 300),
-    ],
-  };
-  const result = matchGaryEvents(
-    [{ turn: 1, order: "jump", prompt: "current", pauseEpochMs: 17.5 }],
-    10,
-    30,
-    events,
-  );
-  assert.deepEqual(result, [
-    {
-      turn: 1,
-      receivedAt: 20,
-      pauseToIncomingMs: 1.5,
-      receiverHandlingMs: 1,
-      registerToForceMs: 1,
-      pauseToReceiptMs: 2.5,
-      promptTokens: 300,
-      cachedTokens: 2,
-      outputTokens: 4,
-      providerModel: "test",
-    },
-  ]);
-});
-
-test("the SDK replaces a stale speculative schema before forcing the next move", async () => {
-  const server = createServer(async (req, res) => {
-    let raw = "";
-    for await (const chunk of req) raw += chunk;
-    const {params} = JSON.parse(raw);
-    const body = params.name === "list_games" ? {games: []} : {active: "test"};
-    res.end(JSON.stringify({result: {content: [{text: JSON.stringify(body)}]}}));
-  });
-  const sockets = new WebSocketServer({server});
-  const actual = [["jump"], ["duck"], ["kick"]];
-  const active = new Map(), forced = [], contexts = [], requests = [];
-  let numbered = false;
-  sockets.on("connection", (client) => client.on("message", (bytes) => {
-    const {command, data} = JSON.parse(bytes);
-    if (command === "context") {
-      contexts.push(data);
-    } else if (command === "actions/register") {
-      const action = data.actions[0];
-      assert.equal(action.schema.properties.order.type, numbered ? "integer" : "string");
-      assert.equal(Object.hasOwn(action.schema.properties, "plan"), !numbered);
-      if (numbered) assert.deepEqual(Object.keys(action.schema.properties), ["order"]);
-      active.set(action.name, action.schema.properties.order.enum);
-    } else if (command === "actions/unregister") active.delete(data.action_names[0]);
-    else if (command === "actions/force") {
-      const name = data.action_names[0], choices = active.get(name);
-      forced.push(choices);
-      requests.push(data.state);
-      client.send(JSON.stringify({command: "action", data: {
-        name, id: "action" + forced.length, data: JSON.stringify({order: numbered ? choices.at(-1) : actual[forced.length - 1][0],
-          ...(numbered && {plan:"Chase the old waypoint.", remember:"Trust the old goal."})}),
-      }}));
-    }
-  }));
-  server.listen(0, "127.0.0.1");
-  await once(server, "listening");
-  const oldUrl = process.env.NEURO_SDK_WS_URL;
-  try {
-    process.env.NEURO_SDK_WS_URL = "ws://127.0.0.1:" + server.address().port;
-    const {directWithGary} = await import("../scripts/directed-pipe-gary.ts");
-    const demo = {
-      history: [], finished: false,
-      view() {
-        const i = this.history.length;
-        return {turn: i + 1, orders: {[actual[i][0]]: "Move"}, shortContext: "Clear course",
-          courseContext: "Clear course", pauseStart: performance.now()};
-      },
-      expectedOrders() { return this.history.length === 0 ? ["duck"] : ["wrong"]; },
-    };
-    await directWithGary(demo, async (order, view, meta) => {
-      demo.history.push(meta);
-      return {outcome: order, frames: 1};
-    }, {expectedEngine: "test", maxTurns: 3});
-    assert.deepEqual(forced, actual);
-    assert.deepEqual(demo.history.map(t => t.preparedRegistration), [false, true, false]);
-    assert.ok(demo.history.every(t => Number.isFinite(t.flushedMs)));
-    numbered = true;
-    const ids = [["route", "M21"], ["hop", "run"], ["M2"]];
-    const course = {
-      history: [], finished: false,
-      view() {
-        const i = this.history.length, keys = ids[i], goal = i < 2 ? "Enter the pipe." : "Collect the card.";
-        const options = Object.fromEntries(keys.map(k => [k, "jump → (80,96), 2f · safe"]));
-        return {turn:i+1, attempt:1, aim:"Clear the course.", screenGoal:goal, shortContext:goal,
-          courseContext:goal, recommended:keys[0], orders:options,
-          roomKey:i < 2 ? "outside" : "inside", roomGoal:i < 2 ? "Exit to the next room." : "Collect the card.",
-          considered:Object.fromEntries(keys.map(k => [k,{end:{x:80,feet:96},goalRating:"16px closer"}])),
-          byId:new Map(keys.map(k=>[k,{kind:"jump", masks:[130,131]}])), pauseStart:performance.now()};
-      },
-      expectedOrders(){return ["old", "forecast"];},
-    };
-    Object.assign(course, {plan:"Chase the old waypoint."});
-    await directWithGary(course, async (order, view, meta) => {
-      assert.equal(Object.hasOwn(meta, "plan"), false);
-      assert.equal(Object.hasOwn(meta, "remember"), false);
-      course.history.push({...meta,order});
-      return {outcome:"Landed.",frames:2};
-    }, {expectedEngine:"test", maxTurns:3, attemptLimit:5});
-    assert.deepEqual(forced.slice(3), [[1,2],[1,2],[1]]);
-    assert.deepEqual(course.history.map(h=>h.order), ["M21","run","M2"]);
-    assert.deepEqual(course.history.map(h=>h.selectedNumber), [2,2,1]);
-    assert.deepEqual(course.history.map(h=>h.contextMessages.length), [2,0,1]);
-    assert.deepEqual(contexts.map(c=>[c.silent,c.message]), [
-      [true,"Level goal: Clear the course."], [true,"Room goal: Exit to the next room."],
-      [true,"Room goal: Collect the card."]]);
-    for (const [i,state] of requests.slice(3).entries()) {
-      assert.match(state,/1 — Jump right → \(80,96\)/);
-      assert.match(state,/Explorer suggests 1/);
-      assert.ok(state.includes("Short-term goal: "+(i<2 ? "Enter the pipe." : "Collect the card.")));
-      assert.match(state,/goal progress: 16px closer/);
-      assert.doesNotMatch(state,/\broute\b|M21|Room goal:|Level goal:|Chase the old waypoint|Trust the old goal/);
-    }
-  } finally {
-    if (oldUrl === undefined) delete process.env.NEURO_SDK_WS_URL;
-    else process.env.NEURO_SDK_WS_URL = oldUrl;
-    for (const client of sockets.clients) client.terminate();
-    sockets.close();
-    server.close();
-  }
-});
-
-test("ten-option boss menus retain the best sampled hit and reward and report their probabilities", () => {
-  const ram = Buffer.alloc(2048),
-    cart = Buffer.alloc(8192);
-  ram[0x70a] = 10;
-  ram[0x671] = 14;
-  ram[0x661] = 2;
-  ram[0x7f] = 2;
-  const packet = { ram: ram.toString("base64"), cart: cart.toString("base64") };
-  const ids = Array.from({ length: 18 }, (_, i) => "M" + i);
-  const v = {
-    aim: "Clear 1-airship.",
-    attempt: 1,
-    screenGoal: "Stomp Larry",
-    courseContext: "",
-    recommended: ids[0],
-    byId: new Map(ids.map((id) => [id, { kind: "jump", masks: [1] }])),
-    orders: Object.fromEntries(ids.map((id) => [id, "Jump"])),
-    considered: Object.fromEntries(
-      ids.map((id) => [id, { category: "safe", end: { x: 30, feet: 40 } }]),
-    ),
-    risks: Object.fromEntries(
-      ids.map((id, i) => [
-        id,
-        {
-          samples: 8,
-          survived: 8,
-          damaged: 0,
-          boss_hits: i === 17 ? 7 : 0,
-          objectives: i === 16 ? 3 : 0,
-        },
-      ]),
-    ),
-  };
-  const menu = presentMenu(v, packet, [], true, "1-airship");
-  assert.equal(menu.byId.size, 10);
-  assert.match(menu.orders.M17, /hit 7\/8/);
-  assert.match(menu.orders.M16, /reward 3\/8/);
-  assert.match(menu.shortContext, /Larry: 2\/3 stomps/);
-});
 test("deadline menus validate each ranked successor and publish on a slow cache miss", async () => {
   const work = mkdtempSync(join(tmpdir(), "deadline-menu-test-"));
   const stage = stages.find((s) => s.id === "1-1")!;
-  let live, probe, session;
+  let live: any, probe: any, session: any;
   try {
     assert.equal((await prepareEntrances(work, [stage])).size, 0);
     mkdirSync(join(work, "run"));
@@ -483,10 +293,9 @@ test("deadline menus validate each ranked successor and publish on a slow cache 
       join(work, "entrances", "1-1.state"),
       join(work, "run/world1.state"),
     );
-    live = await openEncounterHost(work, null, true, "deferred");
+    live = await openEncounterHost(work, true, "deferred");
     probe = await openEncounterHost(
       join(work, "probe"),
-      null,
       true,
       "deferred",
     );
@@ -559,7 +368,7 @@ test("deadline menus validate each ranked successor and publish on a slow cache 
 test("the N-Spade menu accepts cursor inputs and flips after the cursor settles", async () => {
   const work = mkdtempSync(join(tmpdir(), "deadline-spade-test-"));
   const stage = stages.find((s) => s.id === "1-n-spade")!;
-  let host;
+  let host: any;
   try {
     assert.equal((await prepareEntrances(work, [stage])).size, 0);
     mkdirSync(join(work, "run"));
@@ -595,14 +404,14 @@ test("the N-Spade menu accepts cursor inputs and flips after the cursor settles"
 test("a deadline menu continues the rehearsed Boomerang Bro route only from its exact landing", async () => {
   const work = mkdtempSync(join(tmpdir(), "deadline-bro-test-"));
   const stage = stages.find((s) => s.id === "2-boomerangbro-2")!;
-  let live, probe;
+  let live: any, probe: any;
   try {
     assert.equal((await prepareEntrances(work, [stage])).size, 0);
     mkdirSync(join(work, "run"));
     mkdirSync(join(work, "probe"));
     copyFileSync(join(work, "entrances", stage.id + ".state"), join(work, "run/world1.state"));
-    live = await openEncounterHost(work, null, true, "deferred");
-    probe = await openEncounterHost(join(work, "probe"), null, true, "deferred");
+    live = await openEncounterHost(work, true, "deferred");
+    probe = await openEncounterHost(join(work, "probe"), true, "deferred");
     // Obtain the route before testing its landing key. The search still has
     // its node budget; other emulator tests can share this machine.
     const session = await openDirectedCourse(live, probe, stage, {samples: 8, budget: 24, searchMs: Infinity});

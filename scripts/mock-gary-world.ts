@@ -9,7 +9,7 @@
 //
 //   npm run gary:mock -- --world=1 --first=0.9 --lives=10 [--seed=1]
 //     [--policy=random] [--stage=1-4] [--max-turns=2000] [--samples=8] [--out=run/dir]
-//     [--debug-turns=40-45] [--save-turn=40]
+//     [--debug-turns=40-45] [--save-turn=40] [--save-inputs=1] [--compound=120]
 //
 // --stream=0.5 opens the buffered stream window at that playback speed, and
 // --think-ms=1500-4000 makes the mock take that long over each decision, as a
@@ -25,17 +25,18 @@ import { appendFileSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmS
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { prepareEntrances } from "./campaign-entrances.ts";
+import { stageAt } from "./campaign-map.ts";
 import { stages } from "./campaign-stages.ts";
 import { prepareSectors } from "./course-sectors.ts";
 import { openEncounterHost } from "./encounter-host.ts";
 import { numberedCourseMenu } from "./gary-course-menu.ts";
-import { openVerifiedCourse } from "./verified-course.ts";
+import { openCompoundCourse } from "./compound-course.ts";
 import { describeStream, menuPaths, openStreamWatch } from "./stream-watch.ts";
 import { mockChoice, mulberry32 } from "./mock-choice.ts";
 import { setTimeout as delay } from "node:timers/promises";
 
 const args = process.argv.slice(2);
-const known = ["world", "first", "lives", "seed", "stage", "max-turns", "samples", "out", "policy", "debug-turns", "save-turn", "save-goal",
+const known = ["world", "first", "lives", "seed", "stage", "max-turns", "samples", "out", "policy", "debug-turns", "save-turn", "save-goal", "save-inputs", "compound",
   "stream", "think-ms", "stream-port", "stream-hold-ms", "stream-max", "stream-low", "stream-floor", "stream-resume", "stream-wait", "stream-slew", "think-scale"];
 let savedGoal = false;
 for (const arg of args)
@@ -100,6 +101,9 @@ const inWorld = stages
 // A stage's random stream depends on its place in the whole world, so a
 // single-stage run repeats what the full-world run did.
 const selected = inWorld.filter((s) => !option("stage") || s.id === option("stage"));
+// With MOCK_START, a place that takes over a wandering enemy's spot (3-n-spade, say) is read from the saved state.
+const fromState = process.env.MOCK_START && !selected.length && /-(n-spade|white-house|treasure-ship)$/.test(option("stage") ?? "");
+if (fromState) selected.push({ ...stages.find((s) => s.id.endsWith(option("stage")!.replace(/^\d-/, "")))!, id: option("stage")!, world });
 if (!selected.length) throw Error("No matching stage");
 
 const percentile = (sorted: number[], p: number) =>
@@ -131,11 +135,11 @@ if (watch && option("stream-wait")) await watch.waitForViewer();
 
 const runStarted = performance.now();
 const entranceStarted = performance.now();
-const entranceErrors = await prepareEntrances(work, selected);
+const entranceErrors = fromState ? new Map<string, string>() : await prepareEntrances(work, selected);
 const entranceMs = performance.now() - entranceStarted;
 const records = [];
 try {
-  for (const [index, stage] of selected.entries()) {
+  for (let [index, stage] of selected.entries()) {
     const random = mulberry32(seed * 1000 + inWorld.indexOf(stage));
     const started = performance.now();
     const record: Record<string, unknown> = { stage: stage.id, category: stage.category };
@@ -156,9 +160,15 @@ try {
       }
       probe = await openEncounterHost(join(dir, "probe"), null, true, "deferred", undefined, true);
       const entrance = await live.next({ op: "load", slot: "world1" });
+      if (fromState) {
+        const cart = Buffer.from(entrance.cart, "base64");
+        stage = stageAt(world, cart[0x1978], cart[0x197a], cart[0x1976], cart) ?? stage;
+      }
       const topology = await prepareSectors(stage.id, live, entrance);
-      session = await openVerifiedCourse(live, probe, stage,
-        { attempts: lives, samples, budget: 24, searchMs: 1000, topology });
+      // --compound=120 makes the top options compound moves of about that many frames, as the continuous game does.
+      session = await openCompoundCourse(live, probe, stage,
+        { attempts: lives, samples, budget: 24, searchMs: 1000, topology },
+        { work: dir, targetFrames: Number(option("compound") ?? 0) });
       const setupMs = performance.now() - started;
       while (!session.finished && session.history.length < maxTurns) {
         const prepareStarted = performance.now();
@@ -178,7 +188,9 @@ try {
         }
         if (view.turn >= debugFrom && view.turn <= debugTo)
           appendFileSync(join(out, stage.id + ".debug.txt"), describe(view, menu, session.packet));
-        const choice = policy === "random"
+        // MOCK_CHOICES=1,1,2 makes the first decisions these option numbers: a development aid for reproducing a recorded visit.
+        const scripted = Number(process.env.MOCK_CHOICES?.split(",")[turns.length]);
+        const choice = scripted >= 1 && scripted <= menu.ids.length ? scripted : policy === "random"
           ? 1 + Math.floor(random() * menu.ids.length)
           : mockChoice(random, menu.ids.length, first);
         const id = menu.ids[choice - 1];
@@ -203,6 +215,8 @@ try {
           source: view.preparationSource, died: Boolean(row.respawned), outcome: row.outcome };
         turns.push(turn);
         appendFileSync(join(out, stage.id + ".turns.jsonl"), JSON.stringify(turn) + "\n");
+        // --save-inputs=1 keeps the buttons of every frame played, a line per decision, as <stage>.inputs.jsonl.
+        if (option("save-inputs")) appendFileSync(join(out, stage.id + ".inputs.jsonl"), JSON.stringify(row.inputs ?? []) + "\n");
       }
       const prep = turns.map((t) => t.prepMs).sort((a, b) => a - b);
       const sum = (values: number[]) => values.reduce((a, b) => a + b, 0);

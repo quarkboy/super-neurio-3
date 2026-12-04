@@ -80,6 +80,8 @@ export async function openVerifiedCourse(live, probe, stage, options, compact = 
     last = session.install(view);
     return last;
   };
+  /** Take over a menu that a copy of this session prepared for exactly this state, with what the copy knew then. */
+  session.adopt = (view, planning, entry) => (last = session.install(view, planning, entry));
   session.takeTurn = (id, view, meta = {}) =>
     takeTurn(id, view, { ...meta, preparationSource: view.preparationSource });
   return session;

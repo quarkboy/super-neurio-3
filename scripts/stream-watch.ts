@@ -438,11 +438,13 @@ export function menuPaths(view, menu) {
   const paths = {};
   menu?.ids?.forEach((id, i) => {
     const candidate = view.considered?.[id];
-    if (!candidate?.path?.length) return;
-    const points = candidate.path
+    // A compound option shows the whole of its path.
+    const path = view.compound?.get(id)?.path ?? candidate?.path;
+    if (!path?.length) return;
+    const points = path
       .filter((_, k, all) => k % 3 === 0 || k === all.length - 1)
       .map(([x, feet]) => [Math.round(x) + 8, Math.round(feet)]);
-    paths[i + 1] = { points, category: candidate.category };
+    paths[i + 1] = { points, category: candidate?.category };
   });
   return paths;
 }

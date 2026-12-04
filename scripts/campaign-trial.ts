@@ -34,6 +34,8 @@ export class CampaignWitness {
     const raw = evidence(p), s = this.stage;
     const r = Buffer.from(p.ram, "base64");
     this.dead ||= Boolean(raw.dying || raw.lives < this.initial.lives);
+    // A full inventory (28 items) cannot grow: the game throws the prize away, and the stage is cleared all the same.
+    const prize = raw.inventoryCount > this.initial.inventoryCount || this.initial.inventoryCount >= 28;
     if (s.object && raw.inventoryCount > this.initial.inventoryCount) this.encounterPrize = true;
     const card = this.cardSlot < 0 ? 0 : Buffer.from(p.cart, "base64")[0x1d9c + this.cardSlot];
     if (raw.tileset && (raw.endCardFlag & 128) && [1,2,3].includes(card))
@@ -61,16 +63,16 @@ export class CampaignWitness {
       flipped: this.virgin && Boolean(c[0x1d00 + s.col] & this.bit), card: this.card, prize: this.encounterPrize});
     if (col !== s.col || raw.mapY !== s.y) return "";
     const flipped = this.virgin && Boolean(c[0x1d00 + s.col] & this.bit);
-    if (s.object && c[0x1f15+s.slot!] === 0 && raw.inventoryCount > this.initial.inventoryCount)
+    if (s.object && c[0x1f15+s.slot!] === 0 && prize)
       return "encounter removed and prize retained";
     if (this.orb && s.world === 8 && s.object && c[0x1f15+s.slot!] === 0) return "orb and encounter removed";
     const cell = c[(col >> 4) * 432 + 0x100 + raw.mapY - 16 + (col & 15)];
     if (this.orb && flipped && s.id.includes("-fort-") && cell === 0x60) return "orb and cleared fortress";
     if (this.card && (this.card === card || (this.cardSlot === 2 && card === 0)) && flipped && [0, 0x40, 0x80].includes(cell))
       return "card and cleared panel";
-    if (s.id.includes("house") && flipped && raw.inventoryCount > this.initial.inventoryCount) return "house prize";
+    if (s.id.includes("house") && flipped && prize) return "house prize";
     if (s.id.includes("spade") && flipped && raw.lives > this.initial.lives) return "spade prize";
-    if (s.id.includes("-hand-") && flipped && raw.inventoryCount > this.initial.inventoryCount) return "hand trap prize";
+    if (s.id.includes("-hand-") && flipped && prize) return "hand trap prize";
     return "";
   }
 }

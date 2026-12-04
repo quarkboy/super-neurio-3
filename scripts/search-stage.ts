@@ -388,6 +388,7 @@ export class StageRouteAdvisor {
   private lastQuery: string | null = null;
   private enhanced: boolean;
   private distantMisses = new Set<string>();
+  private staleMisses = new Map<string, number>();
   private riddenLifts = new Set<string>();
   private failedApproaches = new Map<string, number>();
   targets: StageTarget[] = [];
@@ -562,6 +563,16 @@ export class StageRouteAdvisor {
           cap = Math.min(cap, Math.max(8, Math.floor(remaining/(doors+1))));
         const remembered = portal || target.kind === "vine" || target.kind === "climb";
         if (explore && remembered && !startState.spikeRoom && (this.failedApproaches.get(attempt) ?? 0) >= cap) continue;
+        // A landing a few tiles ahead moves with Mario, and the goal card is far away: neither search is
+        // remembered by its target. Once one has found nothing twice from this part of the room, the
+        // other targets (the ledges behind him, say) get the search instead, with a fresh try every third time.
+        const stale = !remembered && (target.kind === "screen" || target.name === "goal card")
+          ? [...region, target.name, Math.sign(target.x - pose.x), Math.sign(target.y - pose.feet)].join("/") : null;
+        const misses = stale ? this.staleMisses.get(stale) ?? 0 : 0;
+        if (stale && misses >= 2) {
+          this.staleMisses.set(stale, misses + 1);
+          if (misses % 3 !== 2 && targets.some(t => t !== target && t.kind === "ledge")) continue;
+        }
         console.log("Rehearsing route to", target.name, target.x, target.y);
         await saveFork(live, probe, packet);
         let stats: SearchStats;
@@ -571,6 +582,10 @@ export class StageRouteAdvisor {
         remaining -= stats!.expanded;
         if (target.name === "goal card" && (!result || result.partial)) this.distantMisses.add(room.key);
         if (explore && remembered && !result) this.failedApproaches.set(attempt, allowance);
+        if (stale) {
+          if (result && !result.partial) this.staleMisses.delete(stale);
+          else if (!result) this.staleMisses.set(stale, misses + 1);
+        }
         this.searches.push({ ...stats!, room: room.key, target, found: Boolean(result && !result.partial) });
         if (result?.partial) {
           fallback ??= result.plan;

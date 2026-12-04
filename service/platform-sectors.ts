@@ -2,7 +2,7 @@ import { stageTile } from "./stage-routes.ts";
 
 // Immutable cache format. Each edge is tagged for every form that can use it.
 // Suits with the same body size share the flood fill and motion samples.
-export const sectorVersion = 57;
+export const sectorVersion = 61;
 const AIR = 0,
   LEDGE = 1,
   SOLID = 2,
@@ -19,6 +19,8 @@ export const MUNCHER_TILE = 0x66;
 // It is below SOLID so every "is this open" comparison treats it as air.
 export const HIDDEN = -1;
 const hiddenTiles = [0x44, 0x45, 0x46];
+// Quicksand in the desert tileset: its surface and its body.
+const QUICKSAND = [0x49, 0x4a];
 // A note block: solid, and a jump taken from it goes higher (measured: 86 px
 // against 70 from the ground).
 export const SPRING = 8;
@@ -145,6 +147,18 @@ export function tileMaterials(
       );
     }
   for (const cell of hazards) if (tiles[cell] === AIR) tiles[cell] = HAZARD;
+  // Quicksand over an open chamber (8-2): sinking all the way through is slow and is not a move
+  // the menu offers, so the sand is not a way down. Sand over solid ground is left as it is.
+  if (tileset === 14)
+    for (let c = 0; c < cols; c++)
+      for (let r = 0; r < rows; r++) {
+        if (!QUICKSAND.includes(stageTile(cart, c, r, vertical))) continue;
+        let below = r;
+        while (below < rows && QUICKSAND.includes(stageTile(cart, c, below, vertical))) below++;
+        if (below < rows && tiles[below * cols + c] === AIR)
+          for (let k = r; k < below; k++) tiles[k * cols + c] = HAZARD;
+        r = below;
+      }
   return tiles;
 }
 function formViews(edges: Edge[], height: number) {
@@ -367,7 +381,8 @@ function groundConnections(
       const fromX = clamp(c * 16 + 8, a.left + 4, a.right - 4);
       if (Math.abs(fromX - (c * 16 + 8)) > 20) continue;
       let open = true;
-      for (let r = rowB - Math.ceil(layer.height / 16); r < rowA && open; r++) open = empty(at(d, c, r));
+      // A hidden block is no hole: a rising jump stops against it and makes it solid.
+      for (let r = rowB - Math.ceil(layer.height / 16); r < rowA && open; r++) open = empty(at(d, c, r)) && at(d, c, r) !== HIDDEN;
       // Headroom over the landing tile as well.
       for (let r = rowB - Math.ceil(layer.height / 16); r < rowB && open; r++) open = at(d, landing >> 4, r) < SOLID;
       if (open) best.set("hole/" + c, {
@@ -591,16 +606,26 @@ function withRides(cols: number, rows: number, tiles: number[], wrap: boolean, l
       }
     };
     if (lift.kind === "any") {
+      // Each turn takes a hop, and a hop needs headroom: three clear rows over
+      // one of the lift's columns. Without it the lift only carries on the way it is going.
+      const turns = (c: number, r: number) =>
+        [c, c + 1].some((k) => room(k, r) && [2, 3].every((n) => empty(get(k, r - n))));
+      // Close under spikes a hop is fatal and so is riding on: the lift is not taken there.
+      const spiked = (c: number, r: number) => [c, c + 1].some((k) => [1, 2, 3, 4].some((n) => get(k, r - n) === HAZARD));
+      const rides = (c: number, r: number) => fits(c, r) && !spiked(c, r);
       // It ran for somewhat over 850 frames when measured: about 28 tiles.
-      const seen = new Set<number>([lift.row * cols + lift.col]), queue = [[lift.col, lift.row, 0]];
+      // Heading: 0 up, -1 left, 1 right.
+      const key = (c: number, r: number, h: number) => (r * cols + col(c)) * 3 + h + 1;
+      const seen = new Set<number>([key(lift.col, lift.row, 0)]), queue = [[lift.col, lift.row, 0, 0]];
       for (let i = 0; i < queue.length; i++) {
-        const [c, r, far] = queue[i];
+        const [c, r, far, h] = queue[i];
         mark(c, r);
         if (far >= 28) continue;
-        for (const [nc, nr] of [[c, r - 1], [c - 1, r], [c + 1, r]])
-          if (fits(nc, nr) && !seen.has(nr * cols + col(nc))) {
-            seen.add(nr * cols + col(nc));
-            queue.push([nc, nr, far + 1]);
+        const turn = turns(c, r);
+        for (const [nc, nr, nh] of [[c, r - 1, 0], [c - 1, r, -1], [c + 1, r, 1]])
+          if ((nh === h || turn) && rides(nc, nr) && !seen.has(key(nc, nr, nh))) {
+            seen.add(key(nc, nr, nh));
+            queue.push([nc, nr, far + 1, nh]);
           }
       }
       continue;
@@ -766,6 +791,14 @@ export function footingPlatform(graph: SectorData, layer: Layer, p: Point, maxDi
   return nearestPlatform(layer,p,maxDistance);
 }
 
+// Where a fall straight down from a point in mid-air ends: the first floor under it.
+export function dropFooting(d: SectorData, p: Point): Point {
+  const col = Math.floor(p.x / 16);
+  for (let r = Math.max(0, Math.floor(p.feet / 16)); r < d.rows; r++)
+    if (!passable(at(d, col, r))) return { x: p.x, feet: r * 16 };
+  return { x: p.x, feet: d.rows * 16 };
+}
+
 // Unbumped hidden blocks, each with the floor Mario can bump it from: the
 // first footing in an open column beneath it, within a standing jump.
 export function hiddenBlocks(d: SectorData) {
@@ -867,6 +900,15 @@ export function exitFooting(d: SectorData, exit: { name: string; x: number; y: n
       for (const [beside, x] of [[col - 2, (col - 1) * 16 - 4], [col + 1, (col + 1) * 16 + 4]])
         if (at(d, beside, r) >= SOLID && at(d, beside, r) !== HAZARD && passable(at(d, beside, r - 1)))
           return { x, feet: r * 16 };
+    // A rising lift that passes just beside the mouth: Mario jumps across into it on the way up,
+    // from high on the ride but with headroom left, since the lift is gone once his head meets something.
+    const clear = (c: number, r: number) => empty(at(d, c, r)) || isRide(at(d, c, r));
+    for (let r = row + 3; r <= row + 7; r++)
+      for (const [beside, x] of [[col - 2, (col - 1) * 16 - 4], [col + 1, (col + 1) * 16 + 4]]) {
+        const tile = at(d, beside, r);
+        if (isRide(tile) && d.lifts?.[rideLift(tile)]?.kind === "up" && clear(beside, r - 1) && clear(beside, r - 2))
+          return { x, feet: r * 16 };
+      }
     // Otherwise from a lift passing underneath.
     const ridden = under(false);
     if (ridden) return ridden;
@@ -903,6 +945,9 @@ export function runwayEnd(layer: Layer, start: Platform, heading: 1 | -1) {
 // distance even though the entire floor belongs to one sector. Euclidean
 // distance to the target is a lower bound on walking and airborne travel.
 export const avoidCost = 3000;
+// Floor needed behind a takeoff. The P meter fills after 192 px from a standstill on ice (measured),
+// but a run that starts on a slope or from a turn fills it later: in 6-5 it was full about 205 px on.
+export const FLIGHT_RUNWAY = 224;
 // Horizontal distance, the short way round where the room wraps.
 const across = (d: SectorData, dx: number) =>
   d.wrap ? Math.min(Math.abs(dx), d.cols * 16 - Math.abs(dx)) : Math.abs(dx);
@@ -980,7 +1025,7 @@ export function sectorRoute(
               : Math.max(e.fromX - runwayEnd(layer, runway, 1), runwayEnd(layer, runway, -1) - e.fromX);
         // Measured on ice, the slowest footing: the P meter fills after
         // 192 px of running from a standstill.
-        if (length < (e.flight ? 192 : e.runUp!)) continue;
+        if (length < (e.flight ? FLIGHT_RUNWAY : e.runUp!)) continue;
       }
       const key = e.to + "@" + e.x + "/" + (lift ?? "");
       const g =

@@ -2,7 +2,7 @@
 
 An integration that lets [Neuro-sama](https://www.twitch.tv/vedal987), or any AI that speaks the [Neuro SDK](https://github.com/VedalAI/neuro-sdk), play Super Mario Bros. 3 on a real NES emulator, with a browser window built for streaming it.
 
-The AI does not press buttons. At each decision the game pauses, the integration tries out a set of moves on copies of the game, and the AI picks one from a numbered list: "3. Long jump right → lands at (2296,368), 61 frames, safe". The integration then plays that move with ordinary controller input. On the world map the AI chooses where to go and which items to use.
+The AI does not press buttons. At each decision the game pauses, the integration tries out a set of moves on copies of the game, and the AI picks one from a numbered list: "3. Long jump right → lands at (2296,368), 61 frames, safe". The integration then plays that move with ordinary controller input. Most options are compound: the move, then the suggested moves after it, about two seconds of play in all, tried out ahead of time as one. On the world map the AI chooses where to go and which items to use.
 
 > **You need your own copy of the game.** No ROM, no Nintendo code and no game graphics are in this repository. This is an unofficial fan project, not affiliated with or endorsed by Nintendo or by Vedal.
 
@@ -109,11 +109,52 @@ Useful options, after the launcher's name or after `npm run gary:campaign --`:
 | `--sdk=ws://host:port` | The Neuro SDK address the panel starts with |
 | `--world=3 --lives=9` | Starting world and lives |
 | `--stream=0.5` | Playback speed; 1 is real time |
+| `--compound=120` | How long a compound move aims to be, in frames; `0` offers single moves only |
+| `--compound-options=3` | How many of the options in each list are made compound |
+| `--patch=patches/neuro-small.ips` | Apply these ROM patches first, separated by commas (see below) |
+| `--one-world` | End the game when the starting world is cleared |
+| `--items=8,8,8` | Start with these item ids in the inventory (a development aid; 8 is a P-Wing) |
+| `--wing-for=6-5` | The mock uses a P-Wing, if it carries one, before entering these stages (comma-separated) |
 | `--think-ms=1500-4000` | How long the mock takes over each decision, to imitate a model |
 | `--start` | Begin at once, without the Start button |
 | `--no-stream` | No window; play as fast as possible and print the results |
 
 The top of [scripts/gary-campaign.ts](scripts/gary-campaign.ts) lists the rest.
+
+### ROM patches
+
+`--patch=file.ips` (or `ROM_PATCHES=` in `.env`) applies standard IPS patches to a copy of your ROM before the game starts. Several are given with commas and applied in order. The copy goes in `run/patched/`; your ROM file is not changed.
+
+Patches are meant for drawings. One that changes the game's program is applied with a warning, because the planner's knowledge of the game may then be wrong. Saved states only load with the same patches they were made with.
+
+[patches/neuro-small.ips](patches/neuro-small.ips) replaces small Mario with a Neuro sprite, built from the sheet beside it. It covers standing, walking, jumping, running and jumping at full speed, skidding, the view from behind and losing a life. Swimming and the world map still show Mario, as do Super Mario and the other suits.
+
+To make a patch from your own drawings, start from a template and draw over it:
+
+```sh
+node scripts/sprite-patch.ts --set=small --template=run/small.png           # the sheet to edit, read from your ROM
+node scripts/sprite-patch.ts --set=small --sheet=art.png --out=patches/mine.ips   # the patch from the finished sheet
+```
+
+`--set` chooses what is drawn:
+
+| Set | What it is | Sheet |
+|---|---|---|
+| `small` | Small Mario | one row of fourteen 16×16 frames |
+| `big` | Super Mario; Fire Mario uses the same drawings | a grid of 24×32 frames, nine to a row |
+| `raccoon`, `frog`, `tanooki`, `hammer` | The other suits | the same kind of grid |
+| `map` | The figures on the world map, one or two for each suit | one row of eight 16×32 frames |
+
+Each frame of a template shows the pose it replaces. Things to know when drawing:
+
+- Three colours and transparency, the ones in the template. The game recolours them for each suit.
+- Only frames that differ from the game's own drawing go into the patch, so anything left alone stays as it is.
+- The suit grids are every frame in the game's table for that set of graphics. A few cells show scraps or numbers, not Mario: they belong to other suits, and should be left alone.
+- The game builds many frames from the same pieces (one head serves several poses). If two frames redraw a shared piece differently, the tool uses the first and names the other.
+- Some frames are one half drawn twice, the second time mirrored: the views from in front and behind, and most map figures.
+- Add `--faces=left` to both commands for drawings that face left, and `--sheet=art.png` to the template command to see drawings already made in place.
+
+A patch holds only the new drawings. A template holds the game's own, so write it under `run/`, which Git ignores. Patches for different sets can be used together: `--patch=a.ips,b.ips`.
 
 ## Playing with an AI
 
@@ -142,7 +183,9 @@ Inside a stage, one:
 |---|---|---|
 | `mario_move` | `decision`, `number` | Makes move `number` from the list given for that `decision` |
 
-Each stage decision is an action force whose state gives a decision number, Mario's condition, a short-term goal, what is nearby and the numbered moves. Things that happen are sent as context messages: enemies stomped, power-ups, hits, lost lives, cleared stages, and the airship flying off.
+Each stage decision is an action force whose state gives a decision number, Mario's condition, a short-term goal, what is nearby and the numbered moves.
+
+The first few moves in each list are compound. Such a line gives the first move with its forecast, then the moves that follow and where the whole of it ends: "Jump right → (287,368), 55f · safe · then run right ×2, jump right → ends at (520,368) after 160f in all". The follow-up moves are the ones the explorer would have suggested at each point, and the chain stops early when something needs a fresh decision: a new room, a fight, a suggested move that looks dangerous. Choosing the option plays the whole chain. In mock runs of all eight worlds this cut the number of decisions per minute of play by about a third, from about 41 to 25–28 in most worlds; pipe entries and other room changes still take a decision each. While the AI is thinking, the menus that would follow each compound option are prepared, so the next list is usually ready as soon as the move ends. Things that happen are sent as context messages: enemies stomped, power-ups, hits, lost lives, cleared stages, and the airship flying off.
 
 The integration follows the SDK's [best practices](https://github.com/VedalAI/neuro-sdk/blob/main/API/BEST_PRACTICES.md): one connection, action sets that change only between the map and a stage, every action answered, and each answer sent before the game acts on it.
 
@@ -159,6 +202,7 @@ The integration follows the SDK's [best practices](https://github.com/VedalAI/ne
 - **Game host** ([src/](src/)): a Rust program around the TetaNES core. It plays the real game one frame at a time, saves and restores states, and runs many short "what if" plays on copies of the game. A second, logic-only core runs those forecasts much faster than the full emulator.
 - **Level maps** ([service/platform-sectors.ts](service/platform-sectors.ts), [scripts/course-sectors.ts](scripts/course-sectors.ts)): each stage's tiles are read from the game and turned into a graph of platforms and the jumps between them, for route finding.
 - **Director and explorer** ([scripts/directed-course.ts](scripts/directed-course.ts), [scripts/course-decision-menu.ts](scripts/course-decision-menu.ts)): at each decision they find a route, try candidate moves in the emulator, and build the numbered menu with what each move is forecast to do.
+- **Compound moves** ([scripts/compound-course.ts](scripts/compound-course.ts)): plays the top options ahead on copies of the game to make each one about two seconds long, and prepares the next menus while the AI thinks.
 - **Campaign runner** ([scripts/campaign-play.ts](scripts/campaign-play.ts), [scripts/campaign-map.ts](scripts/campaign-map.ts)): plays the whole game in order, including the world map, items and the airship chase.
 - **SDK side** ([scripts/gary-link.ts](scripts/gary-link.ts), [scripts/gary-map.ts](scripts/gary-map.ts), [scripts/gary-level.ts](scripts/gary-level.ts)): the connection and the actions listed above.
 - **Stream** ([scripts/stream-watch.ts](scripts/stream-watch.ts), [web/stream-watch.html](web/stream-watch.html), [service/time-stretch.ts](service/time-stretch.ts)): the buffer, the pacing, the pitch-preserving slow-down and the page.

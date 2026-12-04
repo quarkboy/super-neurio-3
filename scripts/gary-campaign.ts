@@ -11,6 +11,7 @@
 //   --mock            the mock plays [--first=0.9] [--seed=1] [--think-ms=1500-4000] [--think-scale=1] [--use-items]
 //   --sdk=ws://…      the Neuro SDK address (default: NEURO_SDK_WS_URL)
 //   --world=1 --lives=4
+//   --continue-lives=10  lives after each Continue, in place of the game's own (a development aid)
 //   --start           begin at once, without waiting for the Start button
 //   --once            end the process when the game ends
 //   --no-stream       no window: implies --start and --once
@@ -19,8 +20,14 @@
 //                     move 1, a random move, or a 30-frame wait without waiting for the answer
 //                     [--auto-pick-below=1 seconds of buffer] and keep doing so until the buffer
 //                     is back to [--auto-pick-until=4] seconds
+//   --compound=120    stage options are compound: the move and the suggested moves after it, played
+//                     ahead until about this many frames have gone by (0: single moves only)
+//                     [--compound-options=3 how many of the options are made compound]
+//   --wing-for=6-5    the mock uses a P-Wing, if it carries one, before entering these stages (comma-separated)
 //   --items=3,1,11    start with these item ids (a development aid)
 //   --start-state=F   carry on from a saved game on the world map (a development aid)
+//   --patch=a.ips,b.ips  apply these IPS patches to the ROM first (new drawings, say); see patches/
+//   --one-world       end the game when the starting world is cleared
 //   --max-visits=400 --max-turns=600 --out=run/dir
 //   --stream=0.5 and the other --stream-* options, as for the stream window
 import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -31,16 +38,18 @@ import { playCampaign, stageName, type MapTurn } from "./campaign-play.ts";
 import { numberedCourseMenu } from "./gary-course-menu.ts";
 import { mockChoice, mulberry32 } from "./mock-choice.ts";
 import { describeStream, menuPaths, openStreamWatch } from "./stream-watch.ts";
-import { openVerifiedCourse } from "./verified-course.ts";
+import { openCompoundCourse } from "./compound-course.ts";
 
 const args = process.argv.slice(2);
-const flags = ["mock", "no-stream", "wait-for-viewer", "use-items", "silent-moves", "start", "once"],
-  values = ["first", "seed", "think-ms", "think-scale", "world", "lives", "stream", "max-visits", "max-turns", "samples", "out",
-    "items", "start-state", "sdk", "auto-pick", "auto-pick-below", "auto-pick-until", "stream-low", "stream-floor", "stream-slew", "stream-resume", "stream-max", "stream-hold-ms", "stream-port"];
+const flags = ["mock", "no-stream", "one-world", "wait-for-viewer", "use-items", "silent-moves", "start", "once"],
+  values = ["first", "seed", "think-ms", "think-scale", "world", "lives", "continue-lives", "stream", "max-visits", "max-turns", "samples", "out",
+    "items", "start-state", "sdk", "patch", "wing-for", "compound", "compound-options", "auto-pick", "auto-pick-below", "auto-pick-until", "stream-low", "stream-floor", "stream-slew", "stream-resume", "stream-max", "stream-hold-ms", "stream-port"];
 for (const arg of args)
   if (!flags.includes(arg.slice(2)) && !new RegExp("^--(" + values.join("|") + ")=.+$").test(arg)) throw Error("Unknown option " + arg);
 const flag = (name: string) => args.includes("--" + name);
 const option = (name: string) => args.find((a) => a.startsWith("--" + name + "="))?.split("=")[1];
+// The ROM is looked up, and patched, when the first game host opens.
+if (option("patch")) process.env.ROM_PATCHES = option("patch");
 const number = (name: string, fallback: number, min: number, max: number) => {
   const value = Number(option(name) ?? fallback);
   if (!Number.isFinite(value) || value < min || value > max) throw Error("Invalid --" + name);
@@ -51,7 +60,10 @@ const first = number("first", 0.9, 0, 1),
   seed = number("seed", 1, 0, 2 ** 31),
   maxTurns = number("max-turns", 600, 1, 100000),
   samples = number("samples", 8, 2, 16),
-  world = number("world", 1, 1, 8);
+  world = number("world", 1, 1, 8),
+  // How long a compound move aims to be, in frames (0: single moves only), and how many options get one.
+  compoundFrames = number("compound", 120, 0, 600),
+  compoundOptions = number("compound-options", 3, 1, 9);
 const thinkOption = option("think-ms") ?? "0";
 const recordedReplies = /^[\d.]+(-[\d.]+)?$/.test(thinkOption) ? null
   : readFileSync(thinkOption, "utf8").trim().split("\n").map((line) => JSON.parse(line).elapsedMs).filter(Number.isFinite);
@@ -98,12 +110,16 @@ async function mockMap(turn: MapTurn) {
   }
   await think();
   const options = turn.view.options;
-  return options[mockChoice(random, options.length, first) - 1].id;
+  const choice = options[mockChoice(random, options.length, first) - 1];
+  // With --wing-for=6-5,8-1 a P-Wing he carries is used before entering one of those stages.
+  const wing = wingFor.includes(choice.stage?.id ?? "") && turn.view.items.find((item) => item.id === 8);
+  if (wing) await turn.useItem(wing);
+  return choice.id;
 }
 // A stage visited again is the next life of the same course: the session
 // starts from what the earlier visits learned and ends when this life does.
 const lifeOf = (carried) => (carried?.attempt ?? 0) + 1;
-async function mockStage({ stage, live, probe, topology, visit, carried }) {
+async function mockStage({ stage, live, probe, topology, dir, visit, carried }) {
   // The mock has nobody to tell, but records the same events Gary would be sent.
   const { addAutoWait, conditions, enemyWatch, events } = await import("./gary-level.ts");
   const enemies = enemyWatch();
@@ -113,11 +129,13 @@ async function mockStage({ stage, live, probe, topology, visit, carried }) {
     if (cmd.op === "step" && cmd.frames === 1) enemies.observe(packet);
     return packet;
   } };
-  const session = await openVerifiedCourse(live, probe, stage,
-    { attempts: lifeOf(carried), samples, budget: 24, searchMs: 1000, topology, carried });
+  const session = await openCompoundCourse(live, probe, stage,
+    { attempts: lifeOf(carried), samples, budget: 24, searchMs: 1000, topology, carried },
+    { work: dir, life: lifeOf(carried), targetFrames: compoundFrames, chains: compoundOptions });
   const before0 = session.history.length;
+  let made = 0;
   try {
-    while (!session.finished && session.history.length - before0 < maxTurns) {
+    while (!session.finished && made < maxTurns) {
       const started = performance.now();
       const view = await session.view();
       const menu = numberedCourseMenu(view, lifeOf(carried));
@@ -148,14 +166,15 @@ async function mockStage({ stage, live, probe, topology, visit, carried }) {
       const row = await session.takeTurn(waited ?? menu.ids[choice - 1], view, {
         selectedNumber: waited ? undefined : choice, suggestedNumber: menu.suggested, menuIds: menu.ids, numberedOrders: menu.orders,
         prompt: menu.observation, menuWallMs: prepMs, elapsedMs: 0 });
+      made++;
       const told = [...enemies.take(), ...events(before, session.packet, row, stageName(stage), { entering: firstTurn, over: session.finished })];
       if (told.length) watch?.update({ last: told.join(" ") });
       appendFileSync(join(out, "turns.jsonl"), JSON.stringify({ visit, stage: stage.id, turn: row.turn, choice,
-        text: waited ? "Wait 30 frames" : menu.orders[choice], ...(auto && { autoPicked: mode }), goal: view.screenGoal, condition, ...(told.length && { events: told }), prepMs, frames: row.inputs?.length ?? 0, outcome: row.outcome }) + "\n");
+        text: waited ? "Wait 30 frames" : menu.orders[choice], ...(auto && { autoPicked: mode }), goal: view.screenGoal, condition, ...(told.length && { events: told }), prepMs, ...(row.chained && { moves: row.chained }), frames: row.inputs?.length ?? 0, outcome: row.outcome }) + "\n");
     }
     const outcome = session.outcome || "Decision limit reached.";
     watch?.update({ phase: session.won ? "Cleared" : "Finished", last: outcome });
-    return { won: session.won, outcome, decisions: session.history.length - before0, carry: session.carryOver() };
+    return { won: session.won, outcome, decisions: made, carry: session.carryOver() };
   } finally {
     session.close?.();
   }
@@ -184,13 +203,32 @@ async function garyStage({ stage, live, probe, topology, dir, visit, carried }) 
     if (cmd.op === "step" && cmd.frames === 1) enemies.observe(packet);
     return packet;
   } };
-  const session = await openDeadlineCourse(watched, probe, stage, {
+  const courseOptions = {
     attempts: lifeOf(carried), samples, budget: 24, searchMs: 1000, topology, carried,
     log(row) {
       appendFileSync(join(out, "turns.jsonl"), JSON.stringify({ visit, stage: stage.id, ...row }) + "\n");
-      console.log(`  ${stage.id} turn ${row.turn}: Gary chose ${row.selectedNumber ?? row.order}. ${row.outcome}`);
+      console.log(row.chainedFrom != null ? `  ${stage.id} turn ${row.turn}: then ${row.order}. ${row.outcome}`
+        : `  ${stage.id} turn ${row.turn}: Gary chose ${row.selectedNumber ?? row.order}. ${row.outcome}`);
     },
-  }, dir, watch, true);
+  };
+  // Compound moves are played ahead before the menu is sent, so they use the session that
+  // takes the time it needs. Single moves keep the one that prepares the next menu in advance.
+  const session = compoundFrames ? await compoundSession() : await openDeadlineCourse(watched, probe, stage, courseOptions, dir, watch, true);
+  async function compoundSession() {
+    const session = await openCompoundCourse(watched, probe, stage, courseOptions,
+      { work: dir, life: lifeOf(carried), targetFrames: compoundFrames, chains: compoundOptions });
+    const takeTurn = session.takeTurn;
+    session.sent = (v, ms) => watch?.update({ phase: "Gary is deciding", turn: v.turn, goal: v.screenGoal, goalRoom: v.roomKey,
+      shortGoal: v.shortGoal, levelGoal: v.aim, roomGoal: v.roomGoal, hint: v.garyMenu?.hint ?? null,
+      suggested: v.garyMenu?.suggested ?? null, menuWallMs: ms, orders: v.garyMenu?.orders ?? v.orders,
+      paths: menuPaths(v, v.garyMenu), choice: null });
+    session.takeTurn = (order, v, meta) => {
+      watch?.update({ phase: "Playing", choice: String(meta?.selectedNumber ?? order), replyMs: meta?.elapsedMs,
+        last: "Gary chose " + (meta?.selectedNumber ?? order) + " · " + (v.garyMenu?.orders[meta?.selectedNumber] ?? v.orders[order]) });
+      return takeTurn(order, v, meta);
+    };
+    return session;
+  }
   try {
     await link.setActions(levelActions);
     let played = 0, announce = true;
@@ -204,11 +242,13 @@ async function garyStage({ stage, live, probe, topology, dir, visit, carried }) 
           watch?.update({ last: `Decision ${decision} made automatically: ${did}` });
         } };
       announce = false;
-      const before = session.history.length;
+      // A compound move is one decision, however many moves it played.
+      const decisions = () => session.decisions?.() ?? session.history.length;
+      const before = decisions();
       try {
         await playLevelWithGary(link, session, options);
       } finally {
-        played += session.history.length - before;
+        played += decisions() - before;
       }
     });
     const outcome = session.outcome || "Decision limit reached.";
@@ -230,6 +270,7 @@ const settings = {
 // and the server stays up for another game after a reset. --start begins at
 // once and --once ends the process with the game.
 const interactive = Boolean(watch) && !flag("start");
+const wingFor = option("wing-for")?.split(",") ?? [];
 const startItems = option("items")?.split(",").map(Number) ?? null;
 
 // A Gary profile must be idle to play. Anything else at the address (Neuro herself) has no such check.
@@ -348,8 +389,9 @@ try {
       const result: any = await playCampaign({
         work: join(work, "game-" + game), watch, signal: abort.signal, world: settings.world, startItems, startState: option("start-state") ?? null,
         lives: interactive || option("lives") ? settings.lives : null,
+        continueLives: option("continue-lives") ? number("continue-lives", 4, 1, 99) : null,
         waitForStart: interactive ? waitForStart : null,
-        maxVisits: number("max-visits", 400, 1, 100000),
+        maxVisits: number("max-visits", 400, 1, 100000), oneWorld: flag("one-world"),
         chooseMap: (turn) => (playsMock() ? mockMap(turn) : garyMap(turn)),
         playStage: (visit) => (playsMock() ? mockStage(visit) : garyStage(visit)),
         log(row) {

@@ -443,6 +443,7 @@ export class CourseSectorRoutes {
     this.active.clear();
     this.portals.clear();
     this.carrierGone.clear();
+    this.carrierScroll.clear();
     // A new life finds the level's enemies, switches and blocks back in place.
     this.cleared.clear();
     this.switches.clear();
@@ -460,18 +461,29 @@ export class CourseSectorRoutes {
         graph.tiles[r * graph.cols + c] <= 0 && graph.tiles[(r - 1) * graph.cols + c] <= 0;
       const start = [Math.floor(pose.x / 16), Math.floor((pose.feet - 1) / 16)];
       const ahead = Math.min(Math.floor((pose.camera + 232) / 16), exit ? Math.floor(exit.x / 16) : graph.cols - 1, start[0] + 10);
-      const from = new Map<number, number>([[start[1] * graph.cols + start[0], -1]]), queue = [start];
-      let end = -1;
-      for (let i = 0; i < queue.length && end < 0; i++) {
-        const [c, r] = queue[i];
-        if (c >= ahead) { end = r * graph.cols + c; break; }
-        for (const [nc, nr] of [[c + 1, r], [c, r - 1], [c, r + 1], [c - 1, r]]) {
-          const key = nr * graph.cols + nc;
-          // Not back off the left of the screen.
-          if (!open(nc, nr) || from.has(key) || nc * 16 < pose.camera + 16) continue;
-          from.set(key, r * graph.cols + c);
-          queue.push([nc, nr]);
+      // Mario sinks between strokes and each stroke lifts him most of a tile, so a
+      // passage two tiles high between stinging blocks cannot be held for long.
+      // Look first for a way with a spare tile above and below, then for any way.
+      const roomy = (c: number, r: number) => open(c, r) && open(c, r - 1) && open(c, r + 1);
+      let from = new Map<number, number>(), end = -1;
+      for (const free of [roomy, open]) {
+        from = new Map<number, number>([[start[1] * graph.cols + start[0], -1]]);
+        const queue = [start];
+        for (let i = 0; i < queue.length && end < 0; i++) {
+          const [c, r] = queue[i];
+          if (c >= ahead) { end = r * graph.cols + c; break; }
+          for (const [nc, nr] of [[c + 1, r], [c, r - 1], [c, r + 1], [c - 1, r]]) {
+            const key = nr * graph.cols + nc;
+            // Not back off the left of the screen, and not past its top or bottom:
+            // Mario cannot swim out of view, so a block at the edge of the screen
+            // has to be passed on the side that is in view.
+            if (!free(nc, nr) || from.has(key) || nc * 16 < pose.camera + 16) continue;
+            if (nr !== r && ((nr - 1) * 16 < pose.cameraY + 8 || (nr + 1) * 16 > pose.cameraY + 232)) continue;
+            from.set(key, r * graph.cols + c);
+            queue.push([nc, nr]);
+          }
         }
+        if (end >= 0) break;
       }
       if (end >= 0) {
         const path = [];
@@ -511,8 +523,40 @@ export class CourseSectorRoutes {
     const exit = state.layout.card ?? state.layout.portals.find(p => p.usable);
     if (!exit || exit.x <= pose.x) return null;
     const footing = footingPlatform(graph,layer,pose);
+    // Under a ledge with a wall ahead there is no way on at this height: the
+    // ledge overhead, where it runs on past the wall, is. Its near lip is
+    // behind Mario, so the takeoff is back there.
+    const solid = (x: number, y: number) => graph.tiles[Math.floor(y / 16) * graph.cols + Math.floor(x / 16)] > 0;
+    const wall = [16, 32, 48].map(dx => pose.x + dx).find(x => solid(x, pose.feet - 1));
+    if (wall !== undefined) {
+      // The takeoff is ground at Mario's height under or just short of the lip,
+      // which may lie across a one-tile gap behind him.
+      const ground = layer.platforms.filter(g => Math.abs(g.top - pose.feet) <= 8);
+      const takeoff = (s: {left: number}) => {
+        for (const g of ground) {
+          const x = g.left <= s.left - 16 && g.right > s.left - 16 ? s.left - 14
+            : g.right <= s.left && s.left - g.right <= 40 ? g.right - 12 : null;
+          if (x !== null && x >= pose.camera + 8 && pose.x - x <= 96) return x;
+        }
+        return null;
+      };
+      const over = layer.platforms.filter(s => s !== footing && s.top <= pose.feet - 32 && s.top >= pose.feet - 80 &&
+        s.left <= pose.x && s.right > wall && takeoff(s) !== null)
+        .sort((a,b) => b.top - a.top)[0];
+      if (over) return {x:over.left+8, y:over.top, left:over.left, right:over.right, launchX:takeoff(over), label:"platform"};
+    }
+    // A landing with a wall at its far end and a roof over the rest is a pocket:
+    // nothing leads on from it, and the scroll closes it.
+    const pocket = (s: {left: number; right: number; top: number}) => {
+      let wall = -1;
+      for (let x = s.left; x <= s.right + 8 && wall < 0; x += 16) if (solid(x, s.top - 1)) wall = x;
+      if (wall < 0) return false;
+      for (let x = s.left; x < wall; x += 16)
+        if (![32, 48, 64, 80].some(up => solid(x, s.top - up))) return false;
+      return true;
+    };
     const next = layer.platforms.filter(s => s !== footing && s.left >= Math.max(pose.x,pose.camera) &&
-      s.left <= exit.x && s.top >= pose.cameraY && s.top < pose.cameraY + 240)
+      s.left <= exit.x && s.top >= pose.cameraY && s.top < pose.cameraY + 240 && !pocket(s))
       .sort((a,b) => a.left-b.left || Math.abs(a.top-pose.feet)-Math.abs(b.top-pose.feet))[0];
     if (!next) return null;
     return {x:next.left+8, y:next.top, left:next.left, right:next.right, label:"platform"};
@@ -611,7 +655,10 @@ export class CourseSectorRoutes {
     for (const q of best.layout.qblocks ?? []) {
       if (q.giant) continue;
       const t = stageTile(cart, q.x >> 4, q.y >> 4, best.layout.vertical);
-      const key = best.id + "/" + q.x + "/" + q.y;
+      const key = this.blockKey(best.id, q);
+      // A flower block (tile 0x60) gives small Mario a mushroom and big Mario
+      // a Fire Flower, never a tail.
+      if (t === 0x60) this.noTail.add(key);
       // A room loaded afresh has its blocks back.
       if (t === undefined || t < 0x60 || t > 0x65) {
         // Hit as big Mario and still no tail: it does not hold one.
@@ -623,9 +670,12 @@ export class CourseSectorRoutes {
     // Coming back into a room finds its shell carrier there again.
     if (best.id !== this.lastLayout) {
       this.carrierGone.delete(best.id);
+      this.carrierScroll.delete(best.id);
       // The room just left reloads when Mario comes back, blocks and all: a
       // block that gave small Mario a mushroom gives big Mario the next thing.
-      for (const key of [...this.spentBlocks]) if (key.startsWith(this.lastLayout + "/")) this.spentBlocks.delete(key);
+      const left = this.atlas.layouts[this.lastLayout]?.key;
+      if (left !== best.layout.key)
+        for (const key of [...this.spentBlocks]) if (key.startsWith(left + "@")) this.spentBlocks.delete(key);
     }
     this.lastLayout = best.id;
     // Where the P-switch stands now: still in its brick, out and waiting, or spent.
@@ -770,10 +820,25 @@ export class CourseSectorRoutes {
       // room and coming back puts it, and everything else, back. The verdict
       // stands until then, or he would turn round as soon as he walked off.
       if (carriers.length) {
+        // First walk its starting spot off the screen and come back: a Koopa that wandered off or
+        // whose shell slid away is put back when its spot scrolls into view again (measured in 6-5),
+        // and unlike leaving the room that keeps the grab blocks lifted. One killed outright is not.
+        const stage = this.carrierScroll.get(state.id) ?? 0;
+        if (stage < 2) {
+          const c = carriers[0], away = { id: state.id, name: "place out of sight of the Koopa's spot", x: c.x - 240, feet: c.feet };
+          const go = Math.abs(pose.x - away.x) > 40
+            ? this.search(state, pose, suit, held, memory, flightReady, avoid, entry, live, undefined, false, [away]).extra : null;
+          if (go) {
+            this.carrierScroll.set(state.id, 1);
+            return go.first;
+          }
+          this.carrierScroll.set(state.id, 2);
+          if (pick) return pick.first;
+        }
         this.carrierGone.add(state.id);
         return real.elsewhere;
       }
-    }
+    } else if (held || shellKnown) this.carrierScroll.delete(state.id);
     // A field of Munchers is crossed on Starmen, one block to the next. With
     // one running and not enough of it left to reach the end, head for the
     // next block; with none running and no other way, for the nearest block
@@ -861,7 +926,7 @@ export class CourseSectorRoutes {
       // and would be back if Mario left and returned: go out by the nearest
       // exit. (The mushroom got away, or it takes two visits to get a tail.)
       const usedHere = (this.atlas.layouts[state.id].qblocks ?? []).some((q) =>
-        !q.giant && this.spentBlocks.has(state.id + "/" + q.x + "/" + q.y) && !(suit > 0 && this.noTail.has(state.id + "/" + q.x + "/" + q.y)));
+        !q.giant && this.spentBlocks.has(this.blockKey(state.id, q)) && !(suit > 0 && this.noTail.has(this.blockKey(state.id, q))));
       if (usedHere) {
         const exits = (this.portals.get(state.id) ?? this.atlas.layouts[state.id].portals).filter((t) => t.usable)
           .map((t) => ({ id: state.id, name: t.name, x: t.x, feet: t.y }));
@@ -909,19 +974,26 @@ export class CourseSectorRoutes {
     return search(live, this.needed).bump?.first ?? real.first;
   }
   private carrierGone = new Set<number>();
+  // How far the walk-away-and-back for a missing Koopa has got in a room: 1 walking away, 2 done.
+  private carrierScroll = new Map<number, number>();
   private lastLayout = -1;
   private cleared = new Set<string>();
   private spentBlocks = new Set<string>();
   private suitSeen = 0;
   private noTail = new Set<string>();
+  // A block is known by its room and place, not by the layout it was decoded
+  // in: the map can hold the same room twice, once for each way into it.
+  private blockKey(id: number, q: { x: number; y: number }) {
+    return this.atlas.layouts[id].key + "@" + q.x + "/" + q.y;
+  }
   // Unhit ? blocks with the floor to bump each from. For big Mario, only
   // those not already known to hold something other than a tail.
   private powerTargets(live: (id: number) => SectorData, big = false) {
     const targets = [];
     for (const [id, layout] of this.atlas.layouts.entries())
       for (const q of layout.qblocks ?? []) {
-        if (this.spentBlocks.has(id + "/" + q.x + "/" + q.y)) continue;
-        if (big && this.noTail.has(id + "/" + q.x + "/" + q.y)) continue;
+        if (this.spentBlocks.has(this.blockKey(id, q))) continue;
+        if (big && this.noTail.has(this.blockKey(id, q))) continue;
         const graph = live(id), col = q.x >> 4;
         for (let row = (q.y >> 4) + 2; row <= (q.y >> 4) + 5; row++)
           if (graph.tiles[row * graph.cols + col] > 0) {

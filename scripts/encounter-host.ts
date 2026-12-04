@@ -45,6 +45,8 @@ export async function openEncounterHost(directory, recordPath = null, skipVblank
       stdio: ["pipe", "pipe", "inherit"],
     },
   );
+  // A host stopped while a command is on its way is not an error of its own: the read that follows reports it.
+  proc.stdin.on("error", () => {});
   const lines = createInterface({ input: proc.stdout })[Symbol.asyncIterator]();
   async function read() {
     for (;;) {

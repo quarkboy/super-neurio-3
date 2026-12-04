@@ -134,7 +134,9 @@ export class EntranceMemory {
       const roomTargets = this.rooms.get(arrival.room);
       if (!roomTargets) return depth;
       for (const { target: next, distance } of roomTargets) {
-        if (!Number.isFinite(distance(arrival.x, arrival.feet, false))) continue;
+        // A boss is marked where it stands or jumps, not at a place to walk to: its room is one arena.
+        const boss = ["Boom Boom", "Koopaling", "Bowser"].includes(next.name);
+        if (!boss && !Number.isFinite(distance(arrival.x, arrival.feet, false))) continue;
         const key = this.key(arrival.room, next);
         if (seen.has(key)) continue;
         seen.add(key);

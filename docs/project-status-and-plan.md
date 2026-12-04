@@ -292,6 +292,109 @@ Stage knowledge is kept by stage, not by visit order: a stage left for another a
 
 Still open: the stuck stretches above (6-5, 6-7, 7-5, the World 8 airship and 8-2 all end on the clock), and knowledge of a stage is dropped once it is cleared, so it is not there if a game over un-clears it.
 
+## Compound moves (2 December 2026)
+
+The first three options in each stage list are now compound: the move, then the moves the explorer would have suggested after it, played ahead on copies of the game until about two seconds have gone by ([scripts/compound-course.ts](../scripts/compound-course.ts)). Choosing one plays the whole chain. The chain stops early at a new room, a fight or a suggested move that looks dangerous. While the player thinks, the menus that would follow each compound option are prepared.
+
+The eight worlds were played again the same way as above (mock, ten lives, each from its own map), with compound moves on.
+
+| | Single moves (morning) | Compound moves |
+|---|---|---|
+| Decisions per minute of play, most worlds | about 41 | 25–28 |
+| Decisions per minute, Worlds 1 and 8 | about 41 | about 36 |
+| Compound moves that ended exactly where forecast | | 4,185 of 4,193 |
+| Mean time to prepare a menu | | 1.1–2.6 s, with several games sharing one machine |
+
+- About half of all decisions were still single moves. Most of those are pipe entries: a room change ends a chain. In World 6 that was about 1,550 of 2,000.
+- Worlds 1–5 cleared and World 8 beat Bowser, as before. Lives lost moved by a few either way (World 2: 3 against 1, World 5: 3 against 5, World 8: 7 against 10), and repeat games differ by as much, so there is no sign that compound moves cost lives.
+- Not yet measured: how long Gary waits for a menu with compound moves on an otherwise idle machine. The mock takes no thinking time, so preparing ahead cannot help it.
+
+Two things turned up in these runs and were fixed:
+
+- **World 7 map.** For about a second after Mario walks onto the 7-4 panel the game ignores A while a sound plays. The map search pressed A once, saw nothing happen, and left 7-4 out of the list of places, so the game circled ten map pipes until the visit limit. The search now waits and presses again ([src/course_probe.rs](../src/course_probe.rs)).
+- **Stage 6-7.** See below.
+
+### Stage 6-7
+
+6-7 is an auto-scrolling ice stage where several falling donut lifts are the only way down through a floor. It had never cleared. What it needed:
+
+- **Riding a lift down.** Standing on a lift that sits in a slot (wall or floor beside it on the side of the goal), Mario is offered "Ride the lift down, then step off" and "…then jump off", tried at several timings. Before, every option was a jump off the lift, and he waited there until the scroll took him.
+- **The last lift before the exit pipe.** There the screen has stopped scrolling and the other move generator is in charge. It now offers "Step onto the falling lift" (walk on and come to rest; on ice that takes the right number of steps) and then "Ride the lift down, then leave", keeping only the timings that worked when tried. The exit went from about 105 decisions of wandering to four.
+- **A ledge under a ledge with a wall ahead** (x 437). The next platform to the right was named as the goal though a wall stood in the way. The goal is now the ledge overhead, with a move that goes back to its lip and jumps up.
+- **A walled, roofed pocket** (x 1259). It is no longer named as the next platform.
+
+With the mock, 6-7 now clears with every one of twelve seeds: ten on the first life, two on the second.
+
+### Stage 7-4
+
+7-4 is an underwater stage that scrolls by itself, sideways and up and down, through a field of Jelectros (stinging blocks). It had never cleared: every life ended in the field around x 1150–1260. No enemy was near; Big Bertha was not the cause. What it needed:
+
+- **The edge of the screen is a wall.** Mario cannot swim out of view, so a Jelectro at the top of the screen cannot be passed over the top. The swim route did not know that, aimed over it, and the scroll crushed Mario against it. The route now stays inside the screen.
+- **Room to swim.** A gap two tiles high between Jelectros cannot be held: Mario sinks between strokes and each stroke lifts him most of a tile. The route looks first for a way with a spare tile above and below.
+- **Finer strokes.** The only swim moves were 40 frames long and all rose quickly. In scrolling water there are now 16- and 32-frame moves that rise, rise slowly, hold depth (a stroke every 19 frames) or sink, each straight, left and right.
+- **Ranking.** In water the first choice was "repeat the last landing", and moves were marked down for what would happen if the buttons were then released, which under water is always that Mario sinks onto something. Swim moves are now ranked by headway along the route.
+
+With the mock, 7-4 now clears with every one of six seeds: four on the first life, two on the second. Mario swims across no faster than the screen scrolls (about half a pixel a frame), so the field is passed by changing depth in good time.
+
+### Fortress 1 of World 7 (3 December 2026)
+
+The fortress needs a tail: big Mario breaks up to a P-switch door, takes the Tanooki Suit from the giant ? block behind it, then flies up to a pipe hanging in the first hall. In the continuous game it had taken 17 of 21 lives, each spent walking back and forth through one pair of doors until the clock ran out. Two things were wrong:
+
+- **The same room, mapped twice.** The pre-calculated map holds the fortress's right-hand room as two layouts, one for each way into it. What Mario learns about a ? block ("used", "gave big Mario no tail") was filed under the layout, so the other copy's block still looked worth a visit. From the hall the plan went back for it through the door, and once inside nothing was there to do, so the plan left again. Blocks are now known by room and place.
+- **Flower blocks.** A ? block with a flower in it (tile 0x60) gives small Mario a mushroom and big Mario a Fire Flower, never a tail. The plan used to find that out by going back and bumping it a second time. It is now known from the tile.
+
+With the mock the fortress clears on the first life with every seed tried: four seeds with compound moves (32–38 decisions) and four without (71–157). On one life it used to fail; the earlier fix only worked from the second life, on what the first had learned.
+
+`npm run gary:mock` now takes `--compound=120` to play a single stage with compound moves, and with `CAMPAIGN_ENTRANCES=dir` set the continuous game keeps each stage's entrance as a saved state, which `MOCK_START=file` replays. That is how this was found: the loop only happened from the real entrance.
+
+The P-Wing was tried in 6-5 (`--items=8,8,8 --wing-for=6-5`). Mario carried the shell up the shaft, then jumped into the plants on the ledge, was hit and lost the wing. The planner also does not know that P-Wing flight has no time limit: the menu kept saying "about 9 seconds of flight left". 6-5 is still not cleared; it is optional on the map.
+
+### Full games and harness faults (3 December 2026)
+
+Seven full mock games from 1-1 were played with compound moves, at 90%, 80%, 70% and 60% first-option rates. With the game's own five lives only the 80% game beat Bowser; the other three had four game overs in World 7 or 8. With 10 lives (`--lives=10 --continue-lives=10`) the 90%, 70% and 60% games all beat Bowser with no Continue. Worlds 7 and 8 took about 60% of all lives lost, and about 93 of 245 lives went to the clock running out. 6-5 was never cleared in 15 visits; 7-5 was cleared in one game of seven and 7-7 in two.
+
+The records showed four harness faults, now fixed:
+
+- **A Bowser win was reported as "The game did not return to the map".** The ending never returns to the map. A cleared `8-bowser` now ends the game with "Game cleared: the princess is rescued."
+- **Clears with a full inventory were not verified.** The clear check wanted the inventory to grow, and it cannot grow past 28 items. The Toad houses, plant stages, hand traps, `8-tank-1` and World 6 Hammer Bros were all recorded as "Returned to the map without a verified clear". A full inventory at the entrance now counts as the prize (`scripts/campaign-trial.ts`).
+- **The N-Spade card game took up to 40 game minutes.** After the first matched pair put a prize in the inventory, every later move sat through the 6,000-frame wait meant for a collected chest. A card game now never waits. The recorded 40.7-minute visit replays in 60 seconds.
+- **A place that starts by itself trapped the session.** When Mario comes back to the map on a spot where the N-Spade panel or a wandering enemy stands, the game starts that place at once. The session of the stage he had just left carried on inside it: three map-pipe visits ran to the 600-decision limit inside a card game with only "wait" on offer, and one game stopped after a second Heavy Bro fight. The session now ends with "Another place began on the way back to the map." once a stage loads after the map has been shown, and the continuous game plays the new place as its own visit.
+
+New development aids: `MOCK_CHOICES=1,1,2` makes the mock's first decisions those option numbers, `MOCK_START` with `--stage=N-n-spade` reads a card game from the saved state, and `--start-state` accepts a state saved inside a stage.
+
+**Stage 1-6 stalled on a dead-end ledge.** Four of nine full-game visits took 75 to 312 decisions, and from a saved entrance the mock stalled every time when it always took the recommended option. Mario stands on the short ledge at x 1024–1072. The way on is back up to the platform at (976, 352) and a running jump to (1184, 384). The advisor rehearsed a route to the "screen landing" 192 px ahead every turn: it always failed, it used the whole search budget, and because that target moves with Mario the failure was never remembered, so the ledges behind him were never searched. A screen landing or goal card search that finds nothing twice from the same part of a room now gives way to the ledge targets, with a fresh try every sixth turn (`staleMisses` in `scripts/search-stage.ts`). The same entrance now clears on the first life in 12 to 37 decisions over seven runs.
+
+**World 8 airship pipe.** In the 90% five-life game one life was lost to Boom Boom on the World 8 airship, and six of the next seven lives then rode the scroll to the end and stood beside the boss pipe until the clock ran out. The route memory drops an entrance once everything behind it is known to lead nowhere new. Boom Boom is marked at (200, 120), which the memory's map cannot reach from where the pipe lets Mario out, so after one trip the pipe counted as a dead end and was never a target again; it was only entered when Mario happened to be standing on it as the scroll stopped. A boss in the room behind an entrance now always keeps that entrance open. In the logs of all seven games no other boss stage showed the pattern: every other life lost to a boss was followed by a return to the boss. [Route memory](../service/stage-routes.ts)
+
+**7-6 lifts.** All 33 lives lost in 7-6 ended with the clock running out part-way up the tower, after about ten falls of 120 px or more each; 70% of the falls came from the recommended move. Traced move by move, they came from two places. At the left pipe (y 1056) the route has Mario hop over the pipe and drop back onto the left-moving lift, and the recommended step off the pipe came before the lift had arrived. Under the spike band (y 704) the steerable lift was ridden up to y 762, where a turning hop is fatal, so the only way out was to run off it. Every option in the room is rated “unknown”, since a fall lands on a floor, and a move that stopped in mid-air was scored by the foothold it was passing. Changed: in a room of lifts a move that ends in mid-air is scored from the floor under it; a steerable lift’s ride keeps four rows below spikes and turns only where there is headroom for the hop; the transit pipe beside the first up lift is entered from that lift (two rows of headroom, as the lift is gone once Mario’s head meets something), and a move that really goes into the route’s pipe outranks the rest; a ride that leaves under 90 frames before something overhead kills is marked down; a longer side-step on a rising lift was added to the menu. From saved entrances with the 80% mock, 8 of 8 single lives cleared in 77 to 254 s with 0 to 5 falls each (7 of 40 lives in the full games). The map version changed (now 61, see 8-2, 7-5 and 6-5 below): run `npm run courses:precompute` after pulling, as a map built on the fly by a test run came out incomplete for 1-1. [Map](../service/platform-sectors.ts), [scoring](../scripts/directed-course.ts)
+
+**8-2 quicksand column.** All 18 lives lost in 8-2 ran out the clock without leaving x 200–590. The quicksand column at x 384–415 opens into the bonus chamber underneath, whose pipes come back up further along the level, and the map read the sand as open air: the route through the chamber was the cheapest, so every step led into the sand, where the quicksand rule only offers ways out. Mario went in and out until time ran out; the surface route was only taken after several lives had marked the drop as failing. In the desert tileset, quicksand with open space under it is now a barrier in the map, so the route is the surface one from the first life. From saved entrances with the 80% mock, 7 of 8 single lives cleared in 11 to 19 decisions; the eighth died further along at x 2032. The chamber and its shortcut are no longer used. [Map](../service/platform-sectors.ts)
+
+**7-5 hidden blocks.** 7-5 was cleared once in 26 visits; the other 25 lives ran out the clock in the pipe maze. The map has a rule for a one-tile hole in the floor above: Mario rises straight through it and steps onto the upper floor. The rule counted a hidden block as a hole, so the route kept asking for a jump up through the hidden block at (848, 80) and similar ones, which a rising jump only bumps solid. The planner looped between that jump and the pipe back down until time ran out. A hidden block is no longer a hole for that rule (map version 60). Always taking the recommended move, three saved entrances cleared in 52 to 58 decisions; with the 80% mock, 6 of 8 single lives cleared. The two that failed were both stuck around x 1500–1650, by the grab-block cage and the pipe at (1536, 144); that stretch has not been traced. [Map](../service/platform-sectors.ts)
+
+**6-5 shell flight.** 6-5 was never cleared in 15 visits; one life in 15 flew with a shell in hand. It failed at several steps, fixed in turn. (1) A lifted grab block is thrown the way Mario faces and kills what it hits: the lift from the left of the stack threw it at the Koopa the flight needs. With a shell carrier ahead Mario now turns round with the block and throws it behind him. (2) While clearing the runway nothing told lifts from kicks: a move that really lifts a block now outranks the rest, and one that kicks a shell or loses the Koopa is marked down. (3) The middle and top blocks of the stack come away only from a short hop, which is now a move. (4) Backing up for the run pressed into the grab block on the slope for ever, and backed up too far for the plan to stay on offer; a blocked back-up now counts as the start. (5) The takeoff came after a fixed number of frames, before the P meter was full (it filled about 175 px into the run, measured); the run is now rehearsed until the meter is full, several takeoff points are tried, and the map asks for 224 px of runway instead of 192. (6) The climb kept the run's sideways speed and carried Mario into the ceiling beside the shaft; each flap is now steered to stay under the opening. (7) A flight forecast to be hit (the Koopa waking in hand) no longer gets the flight bonus, and a plan is dropped once the tail is lost. (8) A Koopa that is missing but not killed comes back when its starting spot scrolls off the screen and back (measured), so that is tried before leaving the room, which puts the grab blocks back. Always taking the recommended move, 3 of 4 saved entrances cleared on the first life in 24 to 41 decisions (0 of 2 before). With the 80% mock only 1 of 6 single lives cleared: several reached the ledge and were undone there by one wrong choice (the shell kicked the wrong way, a jump off the ledge, a hit from a Nipper), after which there is no way back up in the time left. The ledge and recovering from a failed attempt are the open parts. [Lift](../service/course-motor.ts), [flight](../scripts/directed-course.ts), [Koopa](../scripts/course-sectors.ts)
+
+Still open from these games: in one visit to 8-1 small Mario went left through the one-tile tunnel at x 1088–1232 for a 1-Up and was shut in at its dead end by a Boo 8 px away (actor 0x2f). A Boo stays still while Mario faces it, so every wait was forecast safe and every move out fatal, and only waits were offered until the decision limit. The stall is left as it is; the Boo is now named, and while one is active the decision's condition text states its rule. Lives lost are also undercounted when a 1-up is gained in the same visit.
+
+### Full eight-world run, 4 December 2026
+
+Same settings as the 2 December run (X = 90%, ten lives, 2,000-decision cap, worlds in parallel), on the working tree with every fix above: **106 of 107 courses and 186 of 202 stages** (105 and 185 on 2 December), 168 stages on the first life (164), 46 lives lost (52). [Results](../run/mock-full8-1204c)
+
+| World | Courses cleared | Stages cleared | Cleared on first life | Lives lost | Courses not cleared |
+|---|---|---|---|---|---|
+| 1 | 10 of 10 | 13 of 15 | 12 | 1 | — |
+| 2 | 12 of 12 | 19 of 20 | 16 | 5 | — |
+| 3 | 14 of 14 | 27 of 31 | 27 | 0 | — |
+| 4 | 12 of 12 | 21 of 23 | 18 | 4 | — |
+| 5 | 17 of 17 | 24 of 26 | 23 | 3 | — |
+| 6 | 17 of 17 | 25 of 27 | 21 | 9 | — |
+| 7 | 13 of 14 | 35 of 37 | 32 | 15 | 7-7 |
+| 8 | 11 of 11 | 22 of 23 | 19 | 9 | — |
+
+Better than 2 December: 6-5 (first life, 83 decisions) and 6-7 (second life) now clear; 7-6 clears on the first life in 86 decisions (seventh life, 1,188); 7-4 on the first life (fourth). Worse: 7-7 lost all ten lives (third life before), Bowser’s castle took eight lives (two), the World 2 airship four (two). Each of those three first differs from the 2 December run at a move that exists only in uncommitted code older than this session (the falling-lift ride in the castle, “Go back to the takeoff” on the airship, a route-search step in 7-7), so they are not from the fixes above; they have not been traced.
+
+Two faults showed in the first of the day’s three full runs and were fixed before this one. Nine connector pipes ended back on the map: the first decision opens while Mario is still sliding out of the entry pipe, and its move carried him off before the entry point was recorded, so the route took the entry pipe for the exit. Where he was first seen in the pipe is now the entry point, and that pipe is not offered while he slides out. And the hop-and-lift move added for 6-5 was offered beside every grab block, which changed the line of play in 3-3; it is now offered only for a block higher in a column with none beside Mario’s feet, and 3-3 plays exactly as on 2 December. The 1-6 search change of 3 December was loosened as well (a fresh try every third time, not every sixth) after it stalled 1-6 for 470 decisions on this seed. Results vary a little between runs of the same code, since the route search has a time budget: 7-5 cleared on the second life in one of the three runs and hit the decision cap in another.
+
 ## Open milestones
 
 1. Run actual Gary on the updated boss menus and compare her choices with the recommendation-only controls. Track lives, repeated approaches, decisions to clear and menu latency.

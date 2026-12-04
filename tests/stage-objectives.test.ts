@@ -152,3 +152,14 @@ test("vertical tile memory, object coordinates and routing agree across the 240-
   assert.ok(Number.isFinite(field(40,232,false)));
   assert.ok(Number.isFinite(field(40,264,false)));
 });
+
+test("a pipe into a boss room stays a route after a life is lost to the boss", () => {
+  const {c} = memory();
+  const pipe = {name:"pipe",x:2896,y:288}, boss = {name:"Boom Boom",x:200,y:-40};
+  const m = new EntranceMemory();
+  m.rememberRoom({key:"ship",width:3072,portals:[pipe]},c);
+  m.rememberRoom({key:"arena",width:256,portals:[],landmarks:[boss]},c);
+  m.record("ship",pipe,{room:"arena",x:32,feet:300});
+  assert.equal(stageDistances(c,16,boss)(32,300,false),Infinity);
+  assert.equal(m.frontierDistance("ship",pipe),1);
+});

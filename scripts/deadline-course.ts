@@ -25,7 +25,7 @@ async function checkpointKey(host) {
 // Preserve method prototypes and shared references (e.g. a remembered actor).
 // The static topology and immutable distance functions are shared. Runtime
 // maps, tiles, actor memory and provisional routes belong to the fork.
-function forkCopy(value, memo) {
+export function forkCopy(value, memo) {
   if (value === null || typeof value !== "object") return value;
   if (memo.has(value)) return memo.get(value);
   if (Buffer.isBuffer(value)) return Buffer.from(value);
@@ -46,7 +46,7 @@ function forkCopy(value, memo) {
   else for (const k of Object.keys(value)) copy[k] = forkCopy(value[k], memo);
   return copy;
 }
-function copyCheckpoint(cp, topology) {
+export function copyCheckpoint(cp, topology) {
   const memo = new Map([
     [cp.pending, cp.pending],
     [cp.history, cp.history.slice()],

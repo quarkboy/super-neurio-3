@@ -36,7 +36,9 @@ export async function playCampaign({
   waitForStart = null as null | (() => Promise<{ world?: number; lives?: number | null } | void>),
   signal = undefined as AbortSignal | undefined,
   maxVisits = 400,
+  oneWorld = false,
   maxContinues = 3,
+  continueLives = null as number | null,
   chooseMap,
   playStage,
   log = (_row: Record<string, unknown>) => {},
@@ -54,7 +56,11 @@ export async function playCampaign({
   /** Development aid: item ids to start with. */
   startItems?: number[] | null;
   maxVisits?: number;
+  /** End the game when the starting world is cleared. */
+  oneWorld?: boolean;
   maxContinues?: number;
+  /** Development aid: lives to set after each Continue, in place of the game's own. */
+  continueLives?: number | null;
   /** Returns the id of the place to go to. */
   chooseMap: (turn: MapTurn) => Promise<string>;
   /** `carried` is what earlier visits to this stage learned; return the session's carryOver() as `carry`. */
@@ -92,12 +98,28 @@ export async function playCampaign({
 
   // Whatever the game shows between a stage and the map: tallies, the king,
   // the letter, a lost life, game over. Tap A now and then to move it along.
-  async function untilMap() {
+  // With `encounter` set, Mario standing in a stage with no clock is a second
+  // encounter that began by itself (a wandering enemy walked onto him as the
+  // first one ended), and "stage" is returned for it to be played.
+  async function untilMap(encounter = false): Promise<boolean | "stage"> {
     let waited = 0,
-      over = 0;
+      over = 0,
+      idle = 0;
     for (let n = 0; n < 14000; n++) {
       const r = raw();
-      if (readyMap(r)) return true;
+      if (encounter) {
+        const ram = Buffer.from(packet.ram, "base64");
+        const playing = r.tileset && r.renderer === 0xc0 && !ram[0x5ee] && !ram[0x5ef] && !ram[0x5f0];
+        idle = playing ? idle + 1 : 0;
+        if (idle >= 600) return "stage";
+      }
+      if (readyMap(r)) {
+        if (over >= 100 && continueLives) {
+          await live.next({ op: "campaign_starting_lives", lives: continueLives });
+          await one();
+        }
+        return true;
+      }
       let mask = 0;
       if (!r.tileset && (r.lives === 0 || r.lives === 255)) {
         // Game over: Continue.
@@ -146,7 +168,7 @@ export async function playCampaign({
     if (startState) {
       copyFileSync(startState, join(work, "live/run/practice.state"));
       packet = await live.next({ op: "load", slot: "practice" });
-      for (let n = 0; n < 300 && !readyMap(raw()); n++) await one();
+      for (let n = 0; n < 300 && !readyMap(raw()) && !raw().tileset; n++) await one();
     }
     if (startItems) {
       await live.next({ op: "inventory_fixture", items: startItems });
@@ -160,6 +182,10 @@ export async function playCampaign({
     for (let visit = 1; visit <= maxVisits && !outcome; visit++) {
       if (signal?.aborted) throw Error("Campaign reset");
       const here = raw();
+      let choice: { id: string; masks: number[]; stage?: Stage | null; text?: string } = { id: "start-state", masks: [] };
+      let continuesBefore = continues;
+      // A start state saved inside a stage (a development aid) is played from there: no place is chosen first.
+      if (!here.tileset) {
       let view = await mapPlaces(live, packet, visits);
       const notices: string[] = [];
       const escaped = view.airship && view.airship.spot !== airshipSpot;
@@ -201,7 +227,7 @@ export async function playCampaign({
       const asked = performance.now();
       const id = await chooseMap(turn);
       const options = view.options;
-      const choice = options.find((o) => o.id === id) ?? options[0];
+      choice = options.find((o) => o.id === id) ?? options[0];
       if (!choice) {
         outcome = "No stage can be reached from here on the map.";
         break;
@@ -209,7 +235,7 @@ export async function playCampaign({
       visits.set(choice.id, (visits.get(choice.id) ?? 0) + 1);
       watch?.update({ phase: "Travelling", choice: String(options.indexOf(choice) + 1), replyMs: performance.now() - asked,
         last: "Gary chose " + (options.indexOf(choice) + 1) + " · " + choice.text });
-      const continuesBefore = continues;
+      continuesBefore = continues;
 
       for (const mask of choice.masks) {
         await one(mask);
@@ -222,11 +248,12 @@ export async function playCampaign({
         if (!(await untilMap())) break;
         continue;
       }
+      }
       for (let n = 0; n < 120 && raw().tileset && !raw().renderer; n++) await one();
       const inside = Buffer.from(packet.cart, "base64");
       const found = stageAt(raw().world, inside[0x1978], inside[0x197a], inside[0x1976], inside) ?? choice.stage;
       // A wandering enemy is met wherever it stands now, not where the stage table first put it.
-      const stage = found && { ...found, col: inside[0x1978] * 16 + (inside[0x197a] >> 4), y: inside[0x1976] };
+      let stage = found && { ...found, col: inside[0x1978] * 16 + (inside[0x197a] >> 4), y: inside[0x1976] };
       // From its castle the airship is boarded after the king's room. Once it has flown off, Mario starts on its deck at once.
       let boarded = true;
       if (found?.tile === 0xc9 && stage!.col === found.col && stage!.y === found.y)
@@ -243,13 +270,20 @@ export async function playCampaign({
       log({ visit, entering: stage?.id ?? choice.id, lives: livesIn, life: ((learned.get(stage?.id ?? "") as any)?.attempt ?? 0) + 1 });
       watch?.update({ stage: stage?.id ?? choice.id, phase: "Entering " + stageName(stage), turn: null, orders: {}, paths: {}, choice: null });
       let result = { won: false, outcome: "No course plan for this map spot; waited it out.", decisions: 0 };
+      // Set when the way back to the map has already been followed.
+      let settled: boolean | undefined;
       if (!boarded) result.outcome = "The airship is not at the castle.";
-      else if (stage) {
-        const dir = join(work, `visit-${visit}`);
+      else if (stage) for (let round = 0; round < 3; round++) {
+        const dir = join(work, `visit-${visit}` + (round ? "-" + round : ""));
         mkdirSync(join(dir, "run"), { recursive: true });
         await live.next({ op: "save", slot: "world1" });
         const entrance = await live.next({ op: "load", slot: "world1" });
         packet = entrance;
+        // Development aid: CAMPAIGN_ENTRANCES=dir keeps each stage's entrance as dir/<visit>-<stage>.state.
+        if (process.env.CAMPAIGN_ENTRANCES) {
+          mkdirSync(process.env.CAMPAIGN_ENTRANCES, { recursive: true });
+          copyFileSync(join(work, "live/run/world1.state"), join(process.env.CAMPAIGN_ENTRANCES, `${visit}-${stage.id}.state`));
+        }
         let probe;
         try {
           const topology = await prepareSectors(stage.id, live, entrance);
@@ -268,8 +302,34 @@ export async function playCampaign({
         }
         // The session stepped the game; pick up where it left it.
         packet = await live.next({ op: "step", mask: 0, frames: 1, preview: false });
+        if (round === 2) break;
+        if (result.outcome.startsWith("Another place began")) {
+          // Whatever stood on Mario's map spot started by itself: play it as its own visit.
+          const now = Buffer.from(packet.cart, "base64");
+          const next = stageAt(raw().world, now[0x1978], now[0x197a], now[0x1976], now);
+          if (!next || !raw().tileset) break;
+          record.push({ stage, ...result, died: false });
+          log({ visit, stage: stage.id, won: false, died: false, decisions: result.decisions, outcome: result.outcome,
+            world: raw().world, lives: raw().lives, frames });
+          stage = { ...next, col: now[0x1978] * 16 + (now[0x197a] >> 4), y: now[0x1976] };
+          visit++;
+          log({ visit, entering: stage.id, lives: raw().lives, life: 1, startedByItself: true });
+          continue;
+        }
+        if (!/bro/.test(stage.id)) break;
+        const reached = await untilMap(true);
+        if (reached !== "stage") { settled = reached; break; }
+        log({ visit, entering: stage.id, again: round + 1 });
       }
-      if (!(await untilMap())) {
+      if (result.won && stage?.id === "8-bowser") {
+        // The ending never returns to the map.
+        record.push({ stage, ...result, died: false });
+        log({ visit, stage: stage.id, won: true, died: false, decisions: result.decisions, outcome: result.outcome,
+          world: here.world, lives: livesIn, frames });
+        outcome = "Game cleared: the princess is rescued.";
+        break;
+      }
+      if (!(settled ?? (await untilMap()))) {
         record.push({ stage: stage ?? ({ id: choice.id } as Stage), ...result, died: true });
         break;
       }
@@ -280,7 +340,10 @@ export async function playCampaign({
       record.push(row);
       log({ visit, stage: row.stage.id, won: row.won, died, decisions: row.decisions, outcome: row.outcome,
         world: after.world, lives: after.lives, frames });
-      if (after.world !== here.world) log({ worldCleared: here.world, visit, frames });
+      if (after.world !== here.world) {
+        log({ worldCleared: here.world, visit, frames });
+        if (oneWorld) outcome = `World ${here.world} cleared.`;
+      }
     }
     outcome ||= "Visit limit reached.";
   } finally {

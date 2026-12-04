@@ -1,5 +1,7 @@
 // Keep the director's motion IDs inside the motor and its replay log. Numbers
 // are assigned only after the actual menu has been pruned and ordered.
+import { compoundText } from "./compound-text.ts";
+
 export function numberedCourseMenu(view, attemptLimit?: number) {
   const ids = Object.keys(view.orders);
   const scrolling = ["survive","scroll-wait","scroll-platform"].includes(view.shortGoal?.kind);
@@ -49,7 +51,10 @@ export function numberedCourseMenu(view, attemptLimit?: number) {
     if (scrolling && candidate?.neutralDeath && !description.includes("release afterward:"))
       description += ` · release afterward: death in ${candidate.neutralDeath}f`;
     const rating = view.shortGoal?.kind === "survive" ? " · survival: " : " · goal progress: ";
-    return [i + 1, description + rating + (candidate?.goalRating ?? "unknown")];
+    const line = description + rating + (candidate?.goalRating ?? "unknown");
+    // A compound option: this move and the suggested moves after it, played ahead as one.
+    const chain = view.compound?.get(id);
+    return [i + 1, chain ? compoundText(line, chain) : line];
   }));
   const rec = view.recommended ?? /explorer recommends (\w+)/i.exec(view.courseContext)?.[1];
   const suggested = view.noSuggestion ? undefined : numberOf(rec) || undefined;

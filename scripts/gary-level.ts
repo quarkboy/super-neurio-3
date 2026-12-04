@@ -58,6 +58,9 @@ export function conditions(packet, entering = false) {
     r[0x56e] ? `He is flying, with about ${seconds(r[0x56e] * 2)} of flight left.`
       : flies && r[0x3dd] === 127 && "His P-meter is full: he can take off and fly.",
     r.subarray(0x661, 0x666).includes(4) && "He is carrying a shell.",
+    // A Boo's rule is not something a menu of moves shows: say it while one is about.
+    [0, 1, 2, 3, 4].some((slot) => r[0x661 + slot] === 2 && r[0x671 + slot] === 0x2f) &&
+      "A Boo is near: it stays still while Mario faces it and comes after him when he looks away.",
   ].filter(Boolean).join(" ");
 }
 

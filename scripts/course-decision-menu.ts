@@ -14,7 +14,7 @@ import {
   swimManeuvers,
   verticalStageRoom,
 } from "../service/course-motor.ts";
-import { forcedScroll, observe } from "../service/smb3.ts";
+import { forcedScroll, observe, terrainCell } from "../service/smb3.ts";
 import { dryLanding, inQuicksand, sandEscapes } from "../service/quicksand.ts";
 import { stageCombat } from "../service/stage-combat.ts";
 import { rankedStageTargets } from "../service/stage-routes.ts";
@@ -131,8 +131,11 @@ export function presentMenu(v, p, _legacyNotes, compact, stageId = "", history =
         // Prefer a landing that leaves time to choose again. A tested escape
         // can still be the only way through, including on a sinking platform.
         const hazardAt = framesUntilHazard(c);
-        const urgent = hazardAt < 18 ? 160 : 0;
-        const reactionCost = urgent + Math.max(0,48-hazardAt);
+        // Swimming, letting go of the buttons always ends badly before long: Mario
+        // sinks onto something. Only a very short margin counts against a move there.
+        const swimming = v.scrollPoint?.label === "open water";
+        const urgent = hazardAt < (swimming ? 10 : 18) ? 160 : 0;
+        const reactionCost = urgent + Math.max(0,(swimming ? 24 : 48)-hazardAt);
         let waitScore = 0;
         if (v.shortGoal.kind === "scroll-wait") {
           // Stay on a viable launch platform until the target is revealed.
@@ -151,10 +154,12 @@ export function presentMenu(v, p, _legacyNotes, compact, stageId = "", history =
         const setupGain = takeoffGain(v.shortGoal,pos,c);
         // Swimming, anywhere in the water is as good as footing.
         const wet = v.scrollPoint?.label === "open water";
-        return (objective ? 400 : 0) + (recovered ? 100 : 0) + (c.supported || wet ? 70 : 0) +
+        // In water there is no landing to get back to and a longer move earns nothing
+        // by itself: what counts is headway along the swim route.
+        return (objective ? 400 : 0) + (recovered && !wet ? 100 : 0) + (c.supported || wet ? 70 : 0) +
           waitScore + Math.max(-160,Math.min(160,2*routeGain)) + (reaches ? 100 : 0) +
           (setupGain > 4 && !reaches ? 75 + Math.min(32,setupGain) : 0) +
-          Math.min(64,c.camera-pos.camera) - Math.max(0,screenX-144) - reactionCost;
+          (wet ? 0 : Math.min(64,c.camera-pos.camera)) - Math.max(0,screenX-144) - reactionCost;
       };
       verified.sort((a,b)=>score(b)-score(a));
     }
@@ -539,13 +544,24 @@ export function quickMenu(session, stage, prior) {
       const release = r[0x17] & 128 ? [dir | 2] : [];
       if (Number.isFinite(scrollPoint?.launchX) && scrollPoint.y < pos.feet-16 && routePointVisible(scrollPoint,pos)) {
         const dx = scrollPoint.launchX-pos.x;
-        if (Math.abs(dx) > 4 && Math.abs(dx) <= 48) {
+        if (Math.abs(dx) > 4 && Math.abs(dx) <= 96) {
           const setup = dx < 0 ? 64 : 128;
           const jump = scrollPoint.x >= scrollPoint.launchX ? 128 : 64;
+          const walk = Math.min(40,Math.ceil(Math.sqrt(2*Math.abs(dx)/0.08)));
           add("launchJump","Line up the takeoff, then jump " + (jump === 128 ? "right" : "left"),
-            [...hold(Math.min(32,Math.ceil(Math.sqrt(2*Math.abs(dx)/0.08))),setup | 2),
-             ...hold(36,jump | 3), ...hold(46,jump | 2)]);
+            [...hold(walk,setup | 2), ...hold(36,jump | 3), ...hold(46,jump | 2)]);
           byId.get("launchJump").pauseOnFooting = true;
+          // A takeoff behind Mario: go back at a walk, turn, then jump.
+          if (setup !== jump) for (const back of [-8, 0, 8]) {
+            const id = "launchTurn" + (back + 8);
+            add(id,"Go back to the takeoff, then jump " + (jump === 128 ? "right" : "left"),
+              [...hold(Math.max(6,Math.ceil(Math.abs(dx)/1.4)+back),setup), ...hold(10,jump), ...hold(34,jump | 1), ...hold(30,jump)]);
+            byId.get(id).pauseOnFooting = true;
+            // At a run, which carries him over a one-tile gap on the way back.
+            add(id+"run","Run back to the takeoff, then jump " + (jump === 128 ? "right" : "left"),
+              [...hold(Math.max(6,Math.ceil(Math.abs(dx)/2.4)+back),setup | 2), ...hold(14,jump | 2), ...hold(34,jump | 3), ...hold(30,jump | 2)]);
+            byId.get(id+"run").pauseOnFooting = true;
+          }
         }
       }
       // A ledge more than a standing jump above needs speed. Pinned against
@@ -621,6 +637,15 @@ export function quickMenu(session, stage, prior) {
   if (r[0x575]) {
     const swims = swimManeuvers().filter((m) => m.masks.length === 40);
     for (const [i, m] of swims.entries()) add("swim" + i, m.kind, m.masks);
+    // A forced scroll through stinging jellyfish leaves no room for a 40-frame
+    // stroke. Shorter ones, rising, level and sinking, each way.
+    if (scrolling)
+      for (const [side, steer] of [["", 0], [" right", 128], [" left", 64]] as const)
+        // A stroke every 19 frames about holds Mario's depth; every 14 he still rises.
+        for (const [pace, period] of [["Swim up", 7], ["Swim up slowly", 14], ["Swim level", 19], ["Sink", 0]] as const)
+          for (const n of [16, 32])
+            add("swimFine" + steer + "_" + period + "_" + n, pace + side,
+              Array.from({length: n}, (_, f) => steer | Number(period > 0 && f % period < 3)));
   }
   if (priorGoal?.flight && [3, 5].includes(r[0xed])) {
     const ready = !!(r[0x56e] || r[0x3dd] === 127);
@@ -650,6 +675,40 @@ export function quickMenu(session, stage, prior) {
   add("brake", "Brake or reposition " + right, hold(12, other | 2));
   add("up", "Jump in place", [0, ...hold(24, 1)]);
   add("wait", "Wait", hold(12, 0));
+  // A falling donut lift is also a way down: ride it past whatever is in the
+  // way, then step off toward a goal that lies below.
+  {
+    // The ride lasts over a second while the screen scrolls on, so a platform
+    // just past the screen edge counts as well.
+    const near = (t) => t && t.x >= pos.camera-48 && t.x < pos.camera+304 && t.y >= pos.cameraY-48 && t.y < pos.cameraY+288;
+    const below = scrolling ? (near(scrollPoint) ? scrollPoint : null)
+      : Number.isFinite(gx) && Number.isFinite(gy) ? {x:gx, y:gy} : null;
+    const toward = below && below.x >= pos.x ? 128 : 64;
+    // Only where the lift sits in a slot: a wall or more floor beside it on the goal's
+    // side, so there is no stepping or jumping off toward the goal from up here.
+    const hemmed = () => {
+      const cart = Buffer.from(p.cart,"base64"), col = Math.floor(pos.x/16) + (toward === 128 ? 1 : -1);
+      return [Math.floor((pos.feet-1)/16), Math.floor(pos.feet/16)].some(row=>terrainCell(cart,col,row) === "#");
+    };
+    // Once the lift is on its way down Mario is committed to the ride, hemmed in or not.
+    const falling = () => { for (let i = 0; i < 5; i++) {
+      if (r[0x661+i] !== 2 || r[0x671+i] !== 0x54) continue;
+      const ax = r[0x91+i] + 256*r[0x76+i], ay = r[0xa3+i] + 256*r.readInt8(0x88+i);
+      if (pos.x >= ax-4 && pos.x < ax+20 && Math.abs(pos.feet-(ay+1)) <= 2 && ((ay+1) & 15)) return true;
+    } return false; };
+    if (below && below.y > pos.feet+24 && !r[0xd8] && standingDeckLabel(p) === "falling donut block" && (hemmed() || falling())) {
+      // The lift hangs for about 36 frames before it drops, then speeds up. Mario is on
+      // footing the whole ride, so these cannot stop at the first footing: leaving is
+      // tried at several moments, by stepping off and by jumping off.
+      const side = toward === 128 ? "right" : "left";
+      for (const ride of [0, 8, 16, 24, 28, 36, 44, 52]) {
+        for (const step of [28, 36, 44].includes(ride) ? [28, 44] : [44])
+          add("rideDown"+ride+"_"+step, "Ride the lift down, then step off " + side, [...hold(ride,0), ...hold(step,toward)]);
+        add("rideJump"+ride, "Ride the lift down, then jump off " + side,
+          [...hold(ride,0), ...hold(4,toward|2), ...hold(20,toward|3), ...hold(30,toward)]);
+      }
+    }
+  }
   if (scrolling) {
     for (const id of ["scrollWait","wait60","wait120","coast4","left4","right4","scrollBrake","jump","jumpBrake","jumpLand","hopLand","run","high","hop","back","brake","up","wait"])
       if (byId.has(id)) byId.get(id).pauseOnFooting = true;
@@ -758,11 +817,12 @@ function searchOrder(v, footing) {
   if (v.considered.follow?.matchedWitness) preferred.push("follow");
   preferred.push("route", ...ids.filter(id => id.startsWith("evade")));
   if (v.scrolling) {
-    if (footing === "airborne") preferred.push("follow","run","back","coast4","right4","left4");
+    if (v.scrollPoint?.label === "open water") preferred.push(...ids.filter(id=>id.startsWith("swim")),"follow");
+    else if (footing === "airborne") preferred.push("follow","run","back","coast4","right4","left4");
     else if (footing === "sinking deck" || footing === "falling donut block")
-      preferred.push("jumpLand","jumpBrake","hopLand","high","jump","run");
+      preferred.push(...ids.filter(id=>id.startsWith("ride")),"jumpLand","jumpBrake","hopLand","high","jump","run");
     else if (v.shortGoal?.kind === "scroll-platform")
-      preferred.push("launchJump","jumpLand","hopLand","run","jumpBrake","jump","scrollWait");
+      preferred.push("launchJump",...ids.filter(id=>id.startsWith("launchTurn")),"jumpLand","hopLand","run","jumpBrake","jump","scrollWait");
     else preferred.push("wait120","jumpLand","run","hopLand","wait60","jumpBrake");
   } else {
     const goalMoves = {shell:["pickup","jump","hop"], brick:["kick"], exit:["pipe8","pipe16","pipe24","enter"],

@@ -4,6 +4,8 @@ import {liveMotionPolicy, type LiveMotionPolicy} from "../service/motion-predict
 import { createHash } from "node:crypto";
 import {
   CourseAtlas,
+  LIFT_BOARD,
+  LIFT_RIDE,
   collectedPowerup,
   courseRngSamples,
   SeenMemory,
@@ -20,7 +22,7 @@ import {
 import { stageCombat } from "../service/stage-combat.ts";
 import { CLIMBING, stageDistances, stageTile } from "../service/stage-routes.ts";
 import { CourseSectorRoutes, liftUnder, gatePickupCheck, readSectors, reachableShell, shellGateKey } from "./course-sectors.ts";
-import { PERCH, exitFooting, footingPlatform, runwayEnd, sectorRoute } from "../service/platform-sectors.ts";
+import { PERCH, dropFooting, exitFooting, footingPlatform, runwayEnd, sectorRoute } from "../service/platform-sectors.ts";
 import { StageRouteAdvisor, applyMasks, searchRoom } from "./search-stage.ts";
 import { CampaignWitness } from "./campaign-trial.ts";
 import { saveFork } from "./encounter-host.ts";
@@ -142,7 +144,9 @@ function verticalChoices(p, aim?: { x: number; y: number } | null) {
     for (const [dir, side] of [[128, "right"], [64, "left"]] as const)
       for (const before of [20, 40, 60])
         for (const n of [50, 110])
-          moves.push({ kind: "ride, then step " + side + " and ride on", masks: [...hold(0, before), ...hold(dir, 8), ...hold(0, n)] });
+          // The longer step crosses from one column of the lift to the other.
+          for (const step of n === 50 ? [8, 16] : [8])
+            moves.push({ kind: "ride, then step " + side + " and ride on", masks: [...hold(0, before), ...hold(dir, step), ...hold(0, n)] });
     for (const [steer, side] of [[0, ""], [64, ", steering left"], [128, ", steering right"]] as const)
       for (const n of [30, 80, 130])
         moves.push({ kind: "hop to turn the lift" + side, masks: [...hold(steer | 1, 4), ...hold(steer, 10), ...hold(0, 26 + n)] });
@@ -308,6 +312,7 @@ export async function openDirectedCourse(
   // Where this stage began, for telling a transit room's entry pipe from its exit.
   // Read once he has control: from some pipes he is still sliding out when the stage opens.
   let entryRoom = "", entryPoint: {x: number; feet: number} | null = null;
+  let slidingIn: {room: string; pose: {x: number; feet: number}} | null = null;
   // The mapped connection Mario was on when the turn began, in case he dies on it.
   let mappedEdge: {room: string; action: string; x: number; y: number} | null = null;
   let flightTarget: {x: number; y: number; fromX: number; turn: number; room?: string} | null = null;
@@ -325,6 +330,8 @@ export async function openDirectedCourse(
   if (checkpoint) {
     restorePlanning(checkpoint.planning);
     ({witness,history,deaths,follow,followEvidence,attempt,frame,pending} = checkpoint);
+    // A fork taken mid-stage starts from where the original stands, not from a fresh entrance.
+    if (checkpoint.entry) ({entryRoom, entryPoint, flightTarget, dryMisses, mappedEdge} = checkpoint.entry);
   } else if (carried) {
     restorePlanning(carried.planning);
     // As after a death inside a session: the level is back as it was, what was learned stays.
@@ -340,6 +347,8 @@ export async function openDirectedCourse(
   } else seen.observe(p);
   // A card or picture game waits for a press with no animation of its own to
   // sit out, whatever flags the last stage left set.
+  // Set once the game has shown the map, and once a stage has loaded after that.
+  let leftStage = false, elsewhere = false;
   const bonusGame = (q) => stage.id.includes("spade") && [15, 16, 17].includes(Buffer.from(q.ram, "base64")[0x70a]);
   const label = (key: string) => {
     if (!roomNames.has(key)) roomNames.set(key, "room " + (roomNames.size + 1));
@@ -353,7 +362,11 @@ export async function openDirectedCourse(
     const pose = position(p),
       key = roomKey(p),
       ram = Buffer.from(p.ram, "base64");
-    if (!entryPoint && ram[0xeb] && !ram[0x3de] && !ram[0x571] && !inCourseAnimation(p)) (entryRoom = key), (entryPoint = pose);
+    // The first decision can open while he is still sliding out of the entry pipe, and its move can
+    // carry him well away before he has control: where he was seen in the pipe is then the entry point.
+    if (!entryPoint && !slidingIn && ram[0x571]) slidingIn = {room: key, pose};
+    if (!entryPoint && ram[0xeb] && !ram[0x3de] && !ram[0x571] && !inCourseAnimation(p))
+      (entryRoom = key), (entryPoint = slidingIn?.room === key ? slidingIn.pose : pose);
     const room = ram[0x3ef]
       ? verticalStageRoom(p)
       : (atlas ??= new CourseAtlas([p], Boolean(sectors))).room(p);
@@ -629,10 +642,11 @@ export async function openDirectedCourse(
     // mapped connection is the walk back. The plan stays for a few decisions.
     // No takeoff toward a shell wall without the shell.
     const shellFirst = Boolean(gate && !held);
-    if (shellFirst && !flying) flightTarget = null;
+    // No tail, no flight: a plan made before a hit is dropped.
+    if ((shellFirst && !flying) || (suit !== 3 && suit !== 5)) flightTarget = null;
     else if (edge?.flight) flightTarget = {x: edge.x, y: edge.y, fromX: edge.fromX, turn: history.length};
     else if (flightTarget && (history.length - flightTarget.turn > 6 || flightTarget.room !== undefined)) flightTarget = null;
-    const onRunway = Boolean(flightTarget && !ram[0xd8] && Math.abs(flightTarget.fromX - pose.x) < 260);
+    const onRunway = Boolean(flightTarget && !ram[0xd8] && Math.abs(flightTarget.fromX - pose.x) < 330);
     let staleShell = false;
     if (flightTarget && (edge?.flight || flying || onRunway)) {
       if (flying) flightTarget.turn = history.length;
@@ -667,6 +681,25 @@ export async function openDirectedCourse(
         }
         return out;
       };
+      // Up a shaft to a ledge: the same flap-by-flap steering, held under the opening
+      // until Mario is above the landing's height and then turned onto the landing.
+      const climb = async (prefix: number[], cycles: number) => {
+        await saveFork(live, probe, p);
+        let q = prefix.length ? await applyMasks(probe, prefix) : p;
+        const out = [...prefix];
+        for (let c = 0; c < cycles; c++) {
+          const r = Buffer.from(q.ram, "base64"), at = position(q);
+          if (r[0xf1] || roomKey(q) !== key || (c > 0 && !r[0xd8])) break;
+          // A run-up's speed takes a couple of dozen frames to steer off, so the aim leads well ahead.
+          const ahead = t.fromX - at.x - (r.readInt8(0xbd) / 16) * 24;
+          const steer = at.feet <= t.y + 8 ? dir : ahead > 2 ? 128 : ahead < -2 ? 64 : 0;
+          const cycle = [steer | 2, steer | 2, steer | 2, ...Array(5).fill(steer | 3)];
+          out.push(...cycle);
+          q = await applyMasks(probe, cycle);
+        }
+        const end = Buffer.from(q.ram, "base64");
+        return { masks: out, feet: end[0xf1] ? Infinity : position(q).feet };
+      };
       let masks: number[], text: string;
       if (flying) {
         // Straight up the opening, then over to the landing once above it.
@@ -676,19 +709,50 @@ export async function openDirectedCourse(
         masks = flap(steer, 20);
         text = pose.feet > t.y + 8 ? "Keep flapping up the opening." : "Steer onto the landing.";
         if (intoPipe) masks = await guided([], 20);
+        else masks = (await climb([], 20)).masks;
       } else {
         const layer = state.graph.layers[suit === 0 ? 0 : 1], runway = footingPlatform(state.graph, layer, pose);
         // The P meter needs about 192 px of running; the run can start up a slope.
         const start = !runway ? pose.x : dir === 128
           ? Math.max(runwayEnd(layer, runway, 1) + 10, t.fromX - 230) : Math.min(runwayEnd(layer, runway, -1) - 10, t.fromX + 230);
-        if (!flightReady && (dir === 128 ? pose.x > start + 16 : pose.x < start - 16)) {
-          masks = Array(Math.min(170, Math.ceil(Math.abs(pose.x - start) / 1.6) + 8)).fill(back | 2);
+        // Backed up against something solid (a grab block left on the slope, a wall): this is the start.
+        const behind = (dir === 128 ? pose.x - 12 : pose.x + 12) >> 4;
+        const walled = [2, 3, 4, 8].includes(state.graph.tiles[((pose.feet - 1) >> 4) * state.graph.cols + behind]);
+        if (!flightReady && !walled && (dir === 128 ? pose.x > start + 16 : pose.x < start - 16)) {
+          // At a run Mario covers about 2.3 px a frame once moving: no further back than the start.
+          masks = Array(Math.min(170, Math.ceil(Math.abs(pose.x - start) / 2.3) + 10)).fill(back | 2);
           text = "Back up to the start of the runway.";
         } else {
-          const run = Math.min(150, Math.ceil(toTakeoff / 2.3));
+          // The P meter fills only after a stretch at full speed, later on a slope or on ice than the
+          // distance alone says. Rehearse the run and take off when the meter is full, a little short of
+          // the takeoff point at the earliest and no further than just beyond it.
+          let run = Math.min(150, Math.ceil(toTakeoff / 2.3));
+          if (!flightReady) {
+            await saveFork(live, probe, p);
+            let q = p;
+            for (run = 0; run < 150; run++) {
+              const r = Buffer.from(q.ram, "base64"), at = position(q), ahead = (t.fromX - at.x) * (toward === 128 ? 1 : -1);
+              if (r[0xf1] || roomKey(q) !== key || ahead < -20) break;
+              if (r[0x56e] || r[0x3dd] === 127) break;
+              q = await applyMasks(probe, [toward | 2]);
+            }
+            run = Math.max(1, run);
+          }
           masks = [...Array(run).fill(toward | 2), ...flap(0, Math.floor((176 - run) / 8))];
           text = "Run the runway and take off.";
           if (intoPipe && run < 150) masks = await guided(Array(run).fill(toward | 2), Math.floor((176 - run) / 8));
+          else if (run < 150) {
+            // Where along the run to leave the ground is tried out: too late and the speed carries
+            // Mario past the opening into the ceiling beside it. The takeoff that climbs highest is taken.
+            let best: Awaited<ReturnType<typeof climb>> | null = null;
+            for (const later of [0, 8, 16, 24, 32, 40, 48]) {
+              if (run + later >= 150) break;
+              const tried = await climb(Array(run + later).fill(toward | 2), Math.floor((176 - run - later) / 8));
+              if (!best || tried.feet < best.feet) best = tried;
+              if (tried.feet <= t.y + 8) break;
+            }
+            masks = best!.masks;
+          }
           // A stunned Koopa wakes after a while, even in hand. Rehearse the
           // whole climb before committing: if the shell would not last it,
           // wait for the Koopa to wake and stomp it again for a fresh one.
@@ -706,7 +770,9 @@ export async function openDirectedCourse(
       }
       if (!staleShell) byId.set("flight", {kind: "flight", masks, text});
     }
-    if (advice)
+    // A rehearsed step that crosses a lift is not timed for riding it: where
+    // tested lift moves exist, they are the way on.
+    if (advice && ![...byId.values()].some((v) => v.kind === LIFT_BOARD || v.kind === LIFT_RIDE))
       byId.set("route", {
         masks: advice.move.masks,
         kick: advice.move.kick,
@@ -732,7 +798,8 @@ export async function openDirectedCourse(
         if (m.mouth && (m.mouth.x !== fixed.x || m.mouth.y !== fixed.y)) byId.delete(id);
     // In a connector room the pipe over the starting point leads back to
     // where Mario came from on the map. Entering it is not offered from there.
-    if (stage.category === "transit" && entryPoint && key === entryRoom && Math.abs(pose.x - entryPoint.x) < 48)
+    const cameIn = entryPoint && key === entryRoom ? entryPoint : !entryPoint && slidingIn?.room === key ? slidingIn.pose : null;
+    if (stage.category === "transit" && cameIn && Math.abs(pose.x - cameIn.x) < 48)
       for (const [id, m] of byId) if (/^enter (overhead pipe|up|above)/.test(m.kind ?? "")) byId.delete(id);
     // Check conventional door footing on the exact inputs, including overrides.
     onPreparationPhase?.("doorFooting");
@@ -953,8 +1020,11 @@ export async function openDirectedCourse(
       for (const [i, [id, m]] of entries.entries()) {
         const f = forecasts[i],
           risk = f?.rng,
-          end = m.estimate?.end ?? position(f),
           same = !f || roomKey(f) === key;
+        // In a room of lifts a fall mostly ends on a floor far below, not in death. A move that
+        // stops in mid-air is measured from where the fall under it ends, not from a foothold it passes.
+        const midAir = Boolean(state.graph.lifts && f && same && !m.estimate && risk && risk.grounded === 0);
+        const end = midAir ? dropFooting(state.graph, position(f)) : m.estimate?.end ?? position(f);
         if (m.strandedLanding || (risk && !risk.survived)) continue;
         if (!same && !f.card) continue;
         const path = same
@@ -1008,18 +1078,33 @@ export async function openDirectedCourse(
           held &&
           !brokeGate &&
           !nextRam.subarray(0x661, 0x666).includes(4);
+        // Clearing a runway of grab blocks: the lift that takes one away is the move, and the
+        // Koopa walking among them is the shell a later step needs, so it is not kicked or killed.
+        const clearing = fixed.name === "grab block";
+        const carriers = (r: Buffer) => [0, 1, 2, 3, 4].filter((i) => r[0x661 + i] && [0x6c, 0x6d, 0x70].includes(r[0x671 + i])).length;
+        const losesCarrier = Boolean(clearing && f && same &&
+          (m.kind?.startsWith("kick shell") || carriers(nextRam) < carriers(ram)));
+        const entersExit = Boolean(m.mouth && f && same && nextRam[0x571] && risk?.survived === risk?.samples);
         const score =
           (f?.card ? 10000 : 0) +
+          (entersExit ? 1000 : 0) +
+          (clearing && m.liftedBlock ? 700 : 0) -
+          (losesCarrier ? 500 : 0) +
           (brokeGate ? 400 : pickup ? 340 : usefulShell ? 160 : 0) +
           // A power-up in reach is worth a detour of a few tiles.
           (m.powerupGain ? 300 : 0) +
           // The flight plan is the way on whenever the map asks for one.
-          (m.kind === "flight" ? 800 : 0) -
+          // Not with a forecast hit: the Koopa in hand is about to wake, and a hit costs the tail.
+          (m.kind === "flight" && !(risk && (risk.damaged || risk.survived < risk.samples)) ? 800 : 0) -
           (wastedShell ? 220 : 0) +
           progress +
           (shell && !ledge ? 1.2 : 0.45) * toward -
           (risk ? 220 * (risk.samples - risk.survived + risk.damaged) / risk.samples : 0) -
-          (m.risk?.startsWith("dies") || m.strandedLanding ? 200 : 0);
+          (m.risk?.startsWith("dies") || m.strandedLanding ? 200 : 0) -
+          // On the lifts: a jump at the pipe that does not go in, and a ride that ends
+          // with too little time left to do anything about what is overhead.
+          (state.graph.lifts && m.mouth && !entersExit ? 150 : 0) -
+          (state.graph.lifts && (considered[id].neutralDeath ?? Infinity) < 90 ? 150 : 0);
         if (score > best) {
           best = score;
           local = { id, end, prerequisite: usefulShell };
@@ -1043,6 +1128,16 @@ export async function openDirectedCourse(
     if (!fixed && !routed && !pickup) {
       const power = entries.find(([id, m]) => m.powerupGain && considered[id].category !== "danger");
       if (power) local = {id: power[0], end: considered[power[0]].end};
+    }
+    // Tested lift moves are the way down through a floor: riding it first,
+    // else coming to rest on it nearest its middle.
+    {
+      const lifts = entries.filter(([id, m]) => (m.kind === LIFT_BOARD || m.kind === LIFT_RIDE) && considered[id].category !== "danger");
+      const rides = lifts.filter(([, m]) => m.kind === LIFT_RIDE);
+      const best = rides.length
+        ? rides.sort((a, b) => considered[b[0]].end.feet - considered[a[0]].end.feet)[0]
+        : lifts.sort((a, b) => Math.abs((considered[a[0]].end.x & 15) - 8) - Math.abs((considered[b[0]].end.x & 15) - 8))[0];
+      if (best) local = {id: best[0], end: considered[best[0]].end};
     }
     if (flying && byId.has("flight") && considered.flight?.category !== "danger")
       local = {id: "flight", end: considered.flight.end};
@@ -1250,6 +1345,10 @@ export async function openDirectedCourse(
         inputs.push(mask);
         award = witness.observe(p);
         if (!witness.dead) seen.observe(p);
+        // Back on the map, whatever stands on Mario's spot (a wandering enemy, the card game) starts
+        // by itself. That is another place: this session ends and the new place is played as its own.
+        if (!ram[0x70a]) leftStage = true;
+        else if (leftStage && !award && !witness.dead && !witness.wand) elsewhere = true;
       };
       const speedStart = choice.targetVx == null ? null : Buffer.from(p.ram,"base64");
       for (const mask of choice.kick?.masks ?? choice.masks) {
@@ -1289,11 +1388,13 @@ export async function openDirectedCourse(
       for (let n = 0; n < 6000 && !award && !witness.dead; n++) {
         const raw = evidence(p);
         if (readyMap(raw) && !witness.wand) break;
+        // A card game hands out its prizes while it is still being played: it never waits for the map.
+        if (bonusGame(p) || elsewhere) break;
         if (
           !witness.wand &&
           !witness.orb &&
           !witness.encounterPrize &&
-          (!inCourseAnimation(p) || bonusGame(p))
+          !inCourseAnimation(p)
         )
           break;
         follow = null;
@@ -1355,7 +1456,8 @@ export async function openDirectedCourse(
           followEvidence = null;
           result = loss + ". Restarted at the entrance.";
         }
-      } else if (readyMap(evidence(p)))
+      } else if (elsewhere) outcome = "Another place began on the way back to the map.";
+      else if (readyMap(evidence(p)))
         outcome = "Returned to the map without a verified clear.";
       else if (inCourseAnimation(p) && !bonusGame(p)) outcome = "Course transition timed out.";
       const row = {
@@ -1425,13 +1527,15 @@ export async function openDirectedCourse(
     },
     checkpoint() {
       return {packet:p, planning:planningState(), witness, history:history.slice(),
-        deaths, follow, followEvidence, attempt, frame, pending};
+        deaths, follow, followEvidence, attempt, frame, pending,
+        entry: {entryRoom, entryPoint, flightTarget, dryMisses, mappedEdge}};
     },
-    install(v, planning?) {
+    install(v, planning?, entry?) {
       assert.equal(v.hash, digest(p));
       assert.equal(v.turn, history.length+1);
       assert.equal(v.attempt, attempt);
       if (planning) restorePlanning(planning);
+      if (entry) ({entryRoom, entryPoint, flightTarget, dryMisses, mappedEdge} = entry);
       pending=v;
       openedAt=pausedAt;
       return pending;

@@ -12,6 +12,7 @@ import { actorName, movingCeiling, observe, terrainCell, tileAt } from "./smb3.t
 
 const library = [...landingRecipes()];
 const repeat = (mask, n) => Array(n).fill(mask);
+export const LIFT_BOARD = "step onto the falling lift", LIFT_RIDE = "ride the lift down, then leave";
 export function overheadPipeInputs(direction, approachFrames) {
   return [...repeat(direction, approachFrames), ...repeat(17, 45), ...repeat(16, 45)];
 }
@@ -536,8 +537,26 @@ function maneuvers(packet, room) {
     // and is thrown when B is released.
     for (const dir of [128, 64]) {
       const sign = dir === 128 ? 1 : -1, col = Math.floor(pose.x / 16), row = Math.floor(pose.feet / 16);
-      if ([0, 1, 2].some((dx) => [-2, -1, 0].some((dy) => tileAt(cart, col + sign * dx, row + dy) === 0x32)))
-        add("lift grab block", Array.from({ length: 5 }, () => [...repeat(dir, 4), ...repeat(dir | 2, 4)]).flat());
+      if ([0, 1, 2].some((dx) => [-2, -1, 0].some((dy) => tileAt(cart, col + sign * dx, row + dy) === 0x32))) {
+        // The block flies the way Mario faces and kills what it hits. With a shell carrier
+        // ahead of it (the Koopa a later step needs), Mario turns round with the block
+        // in hand and throws it behind him.
+        const r = ram(packet), opposite = dir === 128 ? 64 : 128;
+        const carrierAhead = [0, 1, 2, 3, 4].some((i) => r[0x661 + i] && [0x6c, 0x6d, 0x70].includes(r[0x671 + i]) &&
+          (r[0x91 + i] + 256 * r[0x76 + i] + 8 - pose.x) * sign > 0 && (r[0x91 + i] + 256 * r[0x76 + i] + 8 - pose.x) * sign < 240 &&
+          Math.abs(r[0xa3 + i] + 256 * r.readInt8(0x88 + i) + 16 - pose.feet) < 72);
+        if (carrierAhead)
+          // The press has to be a fresh one with Mario against the block: from a step away and from beside it.
+          for (const walk of [4, 14])
+            add("lift grab block", [...repeat(dir, walk), ...repeat(dir | 2, 8), ...repeat(opposite | 2, 18), ...repeat(opposite, 4), ...repeat(0, 10)]);
+        else add("lift grab block", Array.from({ length: 5 }, () => [...repeat(dir, 4), ...repeat(dir | 2, 4)]).flat());
+        // A block higher in a column, once the one beside Mario's feet is gone, comes away
+        // only from a short hop (measured in 6-5: walking into the column does nothing).
+        const beside = (dy: number) => [0, 1, 2].some((dx) => tileAt(cart, col + sign * dx, row + dy) === 0x32);
+        if (!beside(-1) && (beside(-2) || beside(-3))) add("lift grab block", carrierAhead
+          ? [...repeat(1, 4), ...repeat(dir, 4), ...repeat(dir | 2, 6), ...repeat(opposite | 2, 16), ...repeat(opposite, 4), ...repeat(0, 16)]
+          : [...repeat(1, 4), ...repeat(dir, 4), ...repeat(dir | 2, 6), ...repeat(dir, 4), ...repeat(dir | 2, 6), ...repeat(0, 30)]);
+      }
     }
     for (const brick of vineBlocks(cart, room.width / 16)) {
       const dx = brick.x - pose.x, below = pose.feet - brick.y - 16;
@@ -545,6 +564,45 @@ function maneuvers(packet, room) {
       const dir = dx >= 0 ? 128 : 64;
       for (const walk of [Math.round(Math.abs(dx) / 1.5), Math.round(Math.abs(dx) / 2.2)])
         add("bump brick", [...repeat(dir, walk), ...repeat(0, 6), ...repeat(1, 24), ...repeat(0, 30)], true);
+    }
+  }
+  // A falling donut lift set into a floor is the way down through that floor:
+  // stand on it, ride it, then leave toward a goal that lies below. The lift
+  // hangs briefly and then speeds up, and on ice Mario slides, so both steps
+  // are tried at many timings and only those that work are kept (see LIFT_*).
+  if (room.goal && room.goal.y > pose.feet + 24 && !ram(packet)[0xd8]) {
+    const dir = room.goal.x >= pose.x ? 128 : 64, side = dir === 128 ? 1 : -1;
+    const row = Math.floor(pose.feet / 16);
+    const hemmed = (col) => [row - 1, row].some((r) => terrainCell(cart, col + side, r) === "#");
+    const aboard = standingDeckLabel(packet) === "falling donut block" && hemmed(Math.floor(pose.x / 16));
+    if (aboard) {
+      const against = s.vx > 0.3 ? 64 : s.vx < -0.3 ? 128 : 0;
+      for (const brake of against ? [0, 8, 14] : [0])
+        for (const wait of [0, 8, 16, 24, 32, 40, 48, 56, 64]) {
+          const start = [...repeat(against, brake), ...repeat(0, wait)];
+          add(LIFT_RIDE, [...start, ...repeat(dir | 2, 6), ...repeat(dir | 3, 24), ...repeat(dir, 30)]);
+          add(LIFT_RIDE, [...start, ...repeat(dir | 2, 60)]);
+        }
+    }
+    if (!aboard || Math.abs(s.vx) > 0.3) {
+      // The lift is a tile until Mario touches it, and an actor from then on.
+      const lifts = new Set<number>();
+      for (let col = Math.floor((pose.x - 96) / 16); col <= Math.floor((pose.x + 96) / 16); col++)
+        if (tileAt(cart, col, row) === 0x5b) lifts.add(col);
+      const r = ram(packet);
+      for (let i = 0; i < 5; i++) {
+        if (r[0x661 + i] !== 2 || r[0x671 + i] !== 0x54) continue;
+        const ax = r[0x91 + i] + 256 * r[0x76 + i], ay = r[0xa3 + i] + 256 * r.readInt8(0x88 + i);
+        if (Math.abs(ay + 1 - pose.feet) <= 2 && Math.abs(ax + 8 - pose.x) <= 96) lifts.add(Math.floor((ax + 8) / 16));
+      }
+      for (const col of lifts) {
+        if (!hemmed(col)) continue;
+        const dx = col * 16 + 8 - pose.x, toward = dx >= 0 ? 128 : 64, back = dx >= 0 ? 64 : 128;
+        for (let walk = 0; walk <= 44; walk += 2) {
+          add(LIFT_BOARD, [...repeat(toward, walk), ...repeat(0, 56)]);
+          add(LIFT_BOARD, [...repeat(toward, walk), ...repeat(back, Math.ceil(walk / 3) + 2), ...repeat(0, 20)]);
+        }
+      }
     }
   }
   return moves;
@@ -1615,7 +1673,7 @@ export async function menu(
   const retainEndpoints = pruneResting && effectiveRngSamples > 0;
   const predictor = predictMotion && retainEndpoints && effectiveRngSamples === 1 && !noLookahead && !bossObjective(packet)
     ? motionPredictor(packet, room, seenBounds, policy) : null;
-  const estimates = moves.map(m => predictor?.predict(m));
+  const estimates = moves.map(m => m.kind === LIFT_RIDE || m.kind === LIFT_BOARD ? undefined : predictor?.predict(m));
   const trials = moves.filter((_, i) => !estimates[i]);
   const forecasts = await probeMoves(
     host,
@@ -1651,6 +1709,12 @@ export async function menu(
       end = position(p),
       next = observe(p),
       change = roomKey(p) !== room.key;
+    // A lift ride that did not take Mario down toward the goal is only a detour.
+    if (m.kind === LIFT_RIDE && !change &&
+      (end.feet < pose.feet + 24 || (end.x - pose.x) * (room.goal.x >= pose.x ? 1 : -1) < 8)) continue;
+    // Boarding counts only when Mario has come to rest on the lift before it drops.
+    if (m.kind === LIFT_BOARD && (change || Math.abs(end.feet - pose.feet) > 2 || Math.abs(end.vx) > 0.4 ||
+      Math.abs((end.x & 15) - 8) > 4 || standingDeckLabel(p) !== "falling donut block")) continue;
     // The menu uses the sampled duration. The live kick watches its own shell
     // so timing differences between its RNG and the forecast cannot miss impact.
     const kick = m.stop_on_shell_brick == null ? undefined : {slot:m.stop_on_shell_brick, masks:m.masks};
@@ -2233,6 +2297,7 @@ export async function menu(
             v.hitQBlock ||
             v.sproutedVine ||
             v.liftedBlock ||
+            v.kind === LIFT_BOARD || v.kind === LIFT_RIDE ||
             v.brokeBrick ||
             v.pickedUpShell ||
             v.stunnedNewShell ||

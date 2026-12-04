@@ -1798,6 +1798,9 @@ pub fn map_routes(d: &ControlDeck, through: bool, from: Option<[u8; 3]>) -> Resu
     let mut enter_seq = vec![0u8; 6];
     enter_seq.extend([1u8; 3]);
     enter_seq.extend([0u8; 90]);
+    let mut late_enter_seq = vec![0u8; 80];
+    late_enter_seq.extend([1u8; 3]);
+    late_enter_seq.extend([0u8; 90]);
 
     let dir_seqs: Vec<Vec<u8>> = [128u8, 64, 16, 32]
         .into_iter()
@@ -1831,7 +1834,12 @@ pub fn map_routes(d: &ControlDeck, through: bool, from: Option<[u8; 3]>) -> Resu
         let mut beyond = via.clone();
         // Test pressing A to enter the current node.
         if !found.contains(&(np, nx, ny)) {
-            let (end_d, used, step_path, _, entered) = map_step(&deck, &enter_seq, false)?;
+            let (mut end_d, mut used, mut step_path, _, mut entered) = map_step(&deck, &enter_seq, false)?;
+            // While the sound of arriving on some panels plays (about a second), the
+            // game ignores A. Wait it out and press again before ruling the spot out.
+            if !entered && deck.bus().peek(0x4d5) != 0 {
+                (end_d, used, step_path, _, entered) = map_step(&deck, &late_enter_seq, false)?;
+            }
             if entered {
                 beyond.push([np, nx, ny]);
                 found.insert((np, nx, ny));

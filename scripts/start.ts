@@ -23,16 +23,27 @@ try {
 
 let rom = "";
 if (!process.env.ROM_PATH) mkdirSync("roms", { recursive: true });
+// --patch=a.ips,b.ips: IPS patches applied to a copy of the ROM. Checked here so a mistyped name is said plainly.
+const patch = process.argv.find((arg) => arg.startsWith("--patch="))?.slice(8);
+if (patch) process.env.ROM_PATCHES = patch;
+const patches = (process.env.ROM_PATCHES ?? "").split(",").map((name) => name.trim()).filter(Boolean);
+for (const name of patches)
+  if (!existsSync(name)) problems.push(`The ROM patch ${resolve(name)} does not exist.`);
 try {
   rom = (await import("../service/rom.ts")).findRom();
-} catch {
-  const given = process.env.ROM_PATH;
-  const present = given ? [] : readdirSync("roms").filter((name) => name.toLowerCase().endsWith(".nes"));
-  problems.push(given && !existsSync(given)
-    ? `ROM_PATH points at ${given}, which does not exist.`
-    : given || present.length
-      ? `${given ?? "The .nes file in " + resolve("roms")} is not the version this needs: Super Mario Bros. 3, US release, revision PRG1 ("Rev A"), in iNES format.`
-      : `No game ROM found. Put your own copy of Super Mario Bros. 3 (US, revision PRG1) as a .nes file in ${resolve("roms")}, or set ROM_PATH in .env.`);
+} catch (error) {
+  if (patches.every((name) => existsSync(name)) && /IPS/.test(error.message))
+    problems.push(`A ROM patch could not be applied: ${error.message}.`);
+  else if (patches.some((name) => !existsSync(name))) { /* already reported above */ }
+  else {
+    const given = process.env.ROM_PATH;
+    const present = given ? [] : readdirSync("roms").filter((name) => name.toLowerCase().endsWith(".nes"));
+    problems.push(given && !existsSync(given)
+      ? `ROM_PATH points at ${given}, which does not exist.`
+      : given || present.length
+        ? `${given ?? "The .nes file in " + resolve("roms")} is not the version this needs: Super Mario Bros. 3, US release, revision PRG1 ("Rev A"), in iNES format.`
+        : `No game ROM found. Put your own copy of Super Mario Bros. 3 (US, revision PRG1) as a .nes file in ${resolve("roms")}, or set ROM_PATH in .env.`);
+  }
 }
 
 if (problems.length) {

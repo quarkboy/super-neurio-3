@@ -170,6 +170,40 @@
     #display {
       margin-top: 12px;
     }
+    #options {
+      grid-column: 1 / -1;
+    }
+    #options .fields {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+      gap: 10px 14px;
+      align-items: end;
+      margin-top: 10px;
+    }
+    #options .wide {
+      grid-column: 1 / -1;
+    }
+    #options fieldset {
+      border: 1px solid #394a3d;
+      border-radius: 6px;
+      padding: 6px 10px 8px;
+      margin: 0;
+    }
+    #options legend {
+      font-size: 13px;
+      color: #b2c6b6;
+      padding: 0 4px;
+    }
+    #patchList {
+      display: grid;
+      gap: 6px;
+    }
+    #options .note {
+      grid-column: 1 / -1;
+      margin: 0;
+      font-size: 13px;
+      color: #8fa592;
+    }
     .controls .checks {
       display: grid;
       grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
@@ -257,6 +291,7 @@
     <header>
       <h1>Gary plays Mario 3</h1>
       <button id="sound" aria-pressed="false">Enable sound</button>
+      <button id="pause" aria-pressed="false" title="Stops the picture, the sound and the game where they are">Pause</button>
     </header>
     <div class="layout">
       <section>
@@ -282,9 +317,35 @@
             <label>Starting lives
               <input id="lives" type="number" min="1" max="99" step="1" />
             </label>
+            <label class="wide">Play a single level
+              <select id="single"><option value="">No: play the game from the starting world</option></select>
+            </label>
             <label class="wide">Neuro SDK address
               <input id="address" type="text" spellcheck="false" autocomplete="off" placeholder="ws://127.0.0.1:8000" />
             </label>
+            <details id="options">
+              <summary>Game options</summary>
+              <div class="fields">
+                <label>Mock thinking time (ms)
+                  <input id="thinkMs" type="text" spellcheck="false" autocomplete="off" placeholder="1500-4000" />
+                </label>
+                <label>Compound move length (frames)
+                  <input id="compoundFrames" type="number" min="0" max="600" step="1" />
+                </label>
+                <label>Compound options per list
+                  <input id="compoundOptions" type="number" min="1" max="9" step="1" />
+                </label>
+                <div class="checks wide">
+                  <label><input type="checkbox" id="oneWorld" /> Stop when the starting world is cleared</label>
+                </div>
+                <p class="note">Thinking time is a number of milliseconds or a range such as 1500-4000; it applies to the mock only. A compound move length of 0 offers single moves.</p>
+                <fieldset id="patchBox" class="checks wide">
+                  <legend>ROM patches</legend>
+                  <div id="patchList"></div>
+                </fieldset>
+                <p class="note" id="patchNote">Changing the patches reloads the title screen with the patched ROM.</p>
+              </div>
+            </details>
             <div class="buttons">
               <button id="start" type="submit" disabled>Start game</button>
               <button id="reset" type="button">Full reset</button>
@@ -360,10 +421,14 @@
     let audio,
       enabled = false,
       audioTime = 0;
+    // Paused: the server has stopped the game and sends nothing more; what it had already
+    // sent stays queued here, picture and sound, and is moved later when the pause ends.
+    let paused = false,
+      waitText = null;
     async function setSound(on) {
       audio ??= new AudioContext({ sampleRate: 44100 });
       enabled = on;
-      if (enabled) await audio.resume();
+      if (enabled && !paused) await audio.resume();
       else await audio.suspend();
       audioTime = 0;
       el("sound").textContent = enabled ? "Mute sound" : "Enable sound";
@@ -509,7 +574,23 @@
         }),
       );
     }
+    function showWait() {
+      el("wait").hidden = !paused && waitText === null;
+      el("wait").textContent = paused ? "Paused" : waitText ?? "";
+    }
+    function setPaused(on, shift = 0) {
+      if (!on) for (const e of events) e.at += shift;
+      paused = on;
+      el("pause").textContent = on ? "Resume" : "Pause";
+      el("pause").setAttribute("aria-pressed", on);
+      if (audio && enabled) (on ? audio.suspend() : audio.resume()).catch(() => {});
+      showWait();
+    }
+    el("pause").onclick = () => {
+      if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ control: "pause", on: !paused }));
+    };
     function tick() {
+      if (paused) return;
       const now = performance.now();
       let picture, arrow;
       while (events.length && events[0].at <= now) {
@@ -521,8 +602,8 @@
           picture = e.bitmap;
         }
         if (e.buffering !== undefined) {
-          el("wait").hidden = !e.buffering;
-          el("wait").textContent = e.starting ? "Get ready…" : "Waiting for the next move…";
+          waitText = e.buffering ? (e.starting ? "Get ready…" : "Waiting for the next move…") : null;
+          showWait();
         }
       }
       if (picture) {
@@ -553,16 +634,57 @@
       controlState = "",
       filled = false;
     for (let n = 1; n <= 8; n++) el("world").add(new Option("World " + n, n));
-    const fields = ["player", "world", "lives", "address"];
+    // The form's settings by the names the server uses. Each is the id of its input, but for the
+    // level played alone: "level" is the buffer meter's bar.
+    const input = (id) => el(id === "level" ? "single" : id);
+    const fields = ["player", "world", "lives", "level", "address", "thinkMs", "compoundFrames", "compoundOptions", "oneWorld"];
+    // A single level is played once with one life, from its entrance: the starting world,
+    // the lives and stopping after one world then have no say.
+    function showLevel() {
+      const alone = Boolean(el("single").value);
+      for (const id of ["world", "lives", "oneWorld"]) el(id).disabled = controlState !== "title" || alone;
+    }
+    // The ROM patches on offer, one box each; ticking or clearing one is sent at once.
+    function showPatches(c) {
+      if (!c.patchFiles) return;
+      const list = el("patchList"), chosen = new Set(c.patches ?? []);
+      const names = c.patchFiles.join(",");
+      if (list.dataset.names !== names) {
+        list.dataset.names = names;
+        list.replaceChildren(...c.patchFiles.map((file) => {
+          const label = document.createElement("label"), box = document.createElement("input");
+          box.type = "checkbox";
+          box.value = file;
+          box.onchange = () => {
+            if (socket?.readyState !== WebSocket.OPEN) return;
+            const picked = [...list.querySelectorAll("input:checked")].map((b) => b.value);
+            socket.send(JSON.stringify({ control: "patches", patches: picked }));
+          };
+          label.append(box, " " + file.replace(/^patches\//, ""));
+          return label;
+        }));
+      }
+      for (const box of list.querySelectorAll("input")) box.checked = chosen.has(box.value);
+      el("patchNote").textContent = c.patchFiles.length
+        ? "Changing the patches reloads the title screen with the patched ROM."
+        : "No patches found in patches/.";
+    }
     function showControls(c) {
+      // The levels that can be played alone come from the server, once.
+      if (c.levels && el("single").options.length === 1)
+        for (const level of c.levels) el("single").add(new Option(level.name + " (one life)", level.id));
       // Fill the form from the server once, and again whenever the game returns to the title screen.
       if (!filled || (c.state === "title" && controlState !== "title" && controlState !== "connecting"))
-        for (const id of fields) if (c[id] != null) el(id).value = c[id];
+        for (const id of fields) if (c[id] != null) input(id)[input(id).type === "checkbox" ? "checked" : "value"] = c[id];
       filled = true;
+      showPatches(c);
       controlState = c.state;
       const waiting = c.state === "title";
-      for (const id of fields) el(id).disabled = !waiting;
+      for (const id of fields) input(id).disabled = !waiting;
+      for (const box of el("patchList").querySelectorAll("input")) box.disabled = !waiting;
       el("address").disabled = !waiting || el("player").value !== "sdk";
+      el("thinkMs").disabled = !waiting || el("player").value !== "mock";
+      showLevel();
       el("start").disabled = !waiting;
       el("start").textContent = el("player").value === "sdk" ? "Start game and connect" : "Start game";
       const text = el("controlState");
@@ -628,8 +750,10 @@
         autoPick: el("autoPick").value, autoPickBelowS: Number(el("autoPickBelowS").value),
         autoPickUntilS: Number(el("autoPickUntilS").value) }));
     }
+    el("single").onchange = showLevel;
     el("player").onchange = () => {
       el("address").disabled = controlState !== "title" || el("player").value !== "sdk";
+      el("thinkMs").disabled = controlState !== "title" || el("player").value !== "mock";
       el("start").textContent = el("player").value === "sdk" ? "Start game and connect" : "Start game";
     };
     el("controlForm").onsubmit = (event) => {
@@ -638,7 +762,9 @@
       // Starting uses the timing as it stands in the form, applied or not.
       sendTiming();
       socket.send(JSON.stringify({ control: "start", player: el("player").value, world: Number(el("world").value),
-        lives: Number(el("lives").value), address: el("address").value.trim() }));
+        lives: Number(el("lives").value), address: el("address").value.trim(), thinkMs: el("thinkMs").value.trim(),
+        compoundFrames: Number(el("compoundFrames").value), compoundOptions: Number(el("compoundOptions").value),
+        oneWorld: el("oneWorld").checked, level: el("single").value }));
     };
     el("reset").onclick = () => {
       if (socket?.readyState !== WebSocket.OPEN) return;
@@ -652,7 +778,8 @@
       pathLabels.replaceChildren();
       labels = [];
       el("goalArrow").replaceChildren();
-      el("wait").hidden = true;
+      waitText = null;
+      showWait();
       audioTime = 0;
     }
     function connect() {
@@ -673,7 +800,10 @@
         if (delays.length > 400) delays.shift();
         offset = Math.min(...delays);
         if (m.reset) clearScreen();
+        if (m.paused !== undefined) return setPaused(m.paused, m.shift);
         if (m.controls) {
+          // Joining while the game is paused.
+          if (Boolean(m.controls.paused) !== paused && m.controls.paused !== undefined) setPaused(Boolean(m.controls.paused));
           if (m.controls.state) showControls(m.controls);
           showTiming(m.controls);
         }

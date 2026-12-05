@@ -4,7 +4,8 @@
 //
 // starts the window's server and the game, and waits at the title screen. In
 // the window, choose who plays (the Neuro SDK or the mock), the SDK address,
-// the starting world and lives, and press Start. Full reset throws the game
+// the starting world and lives (and, under Game options, the mock's thinking time, compound moves,
+// stopping after one world and the ROM patches), and press Start. Full reset throws the game
 // away and returns to the title screen. The options below set what the window
 // starts out showing.
 //
@@ -28,14 +29,17 @@
 //   --start-state=F   carry on from a saved game on the world map (a development aid)
 //   --patch=a.ips,b.ips  apply these IPS patches to the ROM first (new drawings, say); see patches/
 //   --one-world       end the game when the starting world is cleared
+//   --level=4-fort-2  play that one level, once, with one life, in place of a whole game
 //   --max-visits=400 --max-turns=600 --out=run/dir
 //   --stream=0.5 and the other --stream-* options, as for the stream window
-import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import { prepareEntrances } from "../lib/campaign/entrances.ts";
 import { mockChoice, mulberry32 } from "../lib/campaign/mock-choice.ts";
 import { type MapTurn, playCampaign, stageName } from "../lib/campaign/play.ts";
+import { stages } from "../lib/campaign/stages.ts";
 import { openCompoundCourse } from "../lib/course/compound-course.ts";
 import { numberedCourseMenu } from "../lib/course/course-menu.ts";
 import { flag, numberOption as number, option } from "../lib/shared/cli.ts";
@@ -44,7 +48,7 @@ import { describeStream, menuPaths, openStreamWatch } from "../lib/stream/watch.
 const args = process.argv.slice(2);
 const flags = ["mock", "no-stream", "one-world", "wait-for-viewer", "use-items", "silent-moves", "start", "once"],
   values = ["first", "seed", "think-ms", "think-scale", "world", "lives", "continue-lives", "stream", "max-visits", "max-turns", "samples", "out",
-    "items", "start-state", "sdk", "patch", "wing-for", "compound", "compound-options", "auto-pick", "auto-pick-below", "auto-pick-until", "stream-low", "stream-floor", "stream-slew", "stream-resume", "stream-max", "stream-hold-ms", "stream-port"];
+    "items", "start-state", "level", "sdk", "patch", "wing-for", "compound", "compound-options", "auto-pick", "auto-pick-below", "auto-pick-until", "stream-low", "stream-floor", "stream-slew", "stream-resume", "stream-max", "stream-hold-ms", "stream-port"];
 for (const arg of args)
   if (!flags.includes(arg.slice(2)) && !new RegExp("^--(" + values.join("|") + ")=.+$").test(arg)) throw Error("Unknown option " + arg);
 // The ROM is looked up, and patched, when the first game host opens.
@@ -54,18 +58,24 @@ const first = number("first", 0.9, 0, 1),
   seed = number("seed", 1, 0, 2 ** 31),
   maxTurns = number("max-turns", 600, 1, 100000),
   samples = number("samples", 8, 2, 16),
-  world = number("world", 1, 1, 8),
-  // How long a compound move aims to be, in frames (0: single moves only), and how many options get one.
-  compoundFrames = number("compound", 120, 0, 600),
-  compoundOptions = number("compound-options", 3, 1, 9);
-const thinkOption = option("think-ms") ?? "0";
-const recordedReplies = /^[\d.]+(-[\d.]+)?$/.test(thinkOption) ? null
-  : readFileSync(thinkOption, "utf8").trim().split("\n").map((line) => JSON.parse(line).elapsedMs).filter(Number.isFinite);
+  world = number("world", 1, 1, 8);
+// How long the mock takes over a decision: milliseconds, a range of them ("1500-4000"), or a file of
+// recorded replies (JSON lines with elapsedMs). Read again whenever it is changed in the window.
+function thinkTimes(text: string) {
+  if (/^\d+(\.\d+)?(-\d+(\.\d+)?)?$/.test(text)) {
+    const [low, high = low] = text.split("-").map(Number);
+    if (high < low) throw Error("The mock's thinking time must be a number of milliseconds or a range such as 1500-4000.");
+    return { low, high, recorded: null as number[] | null };
+  }
+  if (!existsSync(text)) throw Error("The mock's thinking time must be a number of milliseconds or a range such as 1500-4000.");
+  const recorded = readFileSync(text, "utf8").trim().split("\n").map((line) => JSON.parse(line).elapsedMs).filter(Number.isFinite);
+  return { low: 0, high: 0, recorded };
+}
 const thinkScale = number("think-scale", 1, 0, 100);
-const [thinkLow, thinkHigh = thinkLow] = recordedReplies ? [0] : thinkOption.split("-").map(Number);
+let thinking = thinkTimes(option("think-ms") ?? "0");
 const think = async () => {
-  const ms = thinkScale * (recordedReplies ? recordedReplies[Math.floor(Math.random() * recordedReplies.length)]
-    : thinkLow + Math.random() * (thinkHigh - thinkLow));
+  const { low, high, recorded } = thinking;
+  const ms = thinkScale * (recorded ? recorded[Math.floor(Math.random() * recorded.length)] : low + Math.random() * (high - low));
   if (ms > 0) await delay(ms);
   return ms;
 };
@@ -103,7 +113,9 @@ async function mockMap(turn: MapTurn) {
     await turn.useItem(powerUp);
   }
   await think();
-  const options = turn.view.options;
+  // Never a place that throws progress away (the tower back down in World 5), unless there is nowhere else.
+  const forward = turn.view.options.filter((place) => !place.retreat);
+  const options = forward.length ? forward : turn.view.options;
   const choice = options[mockChoice(random, options.length, first) - 1];
   // With --wing-for=6-5,8-1 a P-Wing he carries is used before entering one of those stages.
   const wing = wingFor.includes(choice.stage?.id ?? "") && turn.view.items.find((item) => item.id === 8);
@@ -125,7 +137,9 @@ async function mockStage({ stage, live, probe, topology, dir, visit, carried }) 
   } };
   const session = await openCompoundCourse(live, probe, stage,
     { attempts: lifeOf(carried), samples, budget: 24, searchMs: 1000, topology, carried },
-    { work: dir, life: lifeOf(carried), targetFrames: compoundFrames, chains: compoundOptions });
+    { work: dir, life: lifeOf(carried), targetFrames: settings.compoundFrames, chains: settings.compoundOptions,
+      // A viewer is waiting: a chain that takes more than a few seconds to play ahead is offered as it stands.
+      budgetMs: 3000 });
   const before0 = session.history.length;
   let made = 0;
   try {
@@ -134,7 +148,7 @@ async function mockStage({ stage, live, probe, topology, dir, visit, carried }) 
       const view = await session.view();
       const menu = numberedCourseMenu(view, lifeOf(carried));
       const prepMs = performance.now() - started;
-      let choice = mockChoice(random, menu.ids.length, first);
+      let choice = mockChoice(random, menu.choices, first);
       watch?.update({ phase: "Gary is deciding", turn: view.turn, goal: view.screenGoal, goalRoom: view.roomKey,
         shortGoal: view.shortGoal, levelGoal: view.aim, roomGoal: view.roomGoal, hint: menu.hint ?? null,
         suggested: menu.suggested ?? null, orders: menu.orders, menuWallMs: prepMs, paths: menuPaths(view, menu),
@@ -150,7 +164,7 @@ async function mockStage({ stage, live, probe, topology, dir, visit, carried }) 
       pace.catchingUp = auto;
       const waited = auto && mode === "wait" ? addAutoWait(view) : null;
       if (auto) {
-        choice = mode === "random" ? 1 + Math.floor(Math.random() * menu.ids.length) : 1;
+        choice = mode === "random" ? 1 + Math.floor(Math.random() * menu.choices) : 1;
         pace.picked++;
         watch?.controls(timingShown());
       }
@@ -207,10 +221,12 @@ async function garyStage({ stage, live, probe, topology, dir, visit, carried }) 
   };
   // Compound moves are played ahead before the menu is sent, so they use the session that
   // takes the time it needs. Single moves keep the one that prepares the next menu in advance.
-  const session = compoundFrames ? await compoundSession() : await openDeadlineCourse(watched, probe, stage, courseOptions, dir, watch, true);
+  const session = settings.compoundFrames ? await compoundSession() : await openDeadlineCourse(watched, probe, stage, courseOptions, dir, watch, true);
   async function compoundSession() {
     const session = await openCompoundCourse(watched, probe, stage, courseOptions,
-      { work: dir, life: lifeOf(carried), targetFrames: compoundFrames, chains: compoundOptions });
+      { work: dir, life: lifeOf(carried), targetFrames: settings.compoundFrames, chains: settings.compoundOptions,
+      // A viewer is waiting: a chain that takes more than a few seconds to play ahead is offered as it stands.
+      budgetMs: 3000 });
     const takeTurn = session.takeTurn;
     session.sent = (v, ms) => watch?.update({ phase: "Gary is deciding", turn: v.turn, goal: v.screenGoal, goalRoom: v.roomKey,
       shortGoal: v.shortGoal, levelGoal: v.aim, roomGoal: v.roomGoal, hint: v.garyMenu?.hint ?? null,
@@ -259,7 +275,46 @@ const settings = {
   world,
   lives: option("lives") ? number("lives", 4, 1, 99) : 4,
   address: option("sdk") ?? process.env.NEURO_SDK_WS_URL ?? "ws://127.0.0.1:8000",
+  thinkMs: option("think-ms") ?? "0",
+  // How long a compound move aims to be, in frames (0: single moves only), and how many options get one.
+  compoundFrames: number("compound", 120, 0, 600),
+  compoundOptions: number("compound-options", 3, 1, 9),
+  oneWorld: flag("one-world"),
+  // A single level to play once with one life, by its id; "" for a whole game.
+  level: option("level") ?? "",
+  // ROM patches in use. Changing them in the window reloads the title screen with the patched ROM.
+  patches: (process.env.ROM_PATCHES ?? "").split(",").map((name) => name.trim()).filter(Boolean),
 };
+// The levels that can be played alone: the courses, fortresses, airships and the like, in the order
+// the game has them. Not the wandering enemies and the treasure ship, which have no place of their own.
+const levelOrder = (id: string) => {
+  const kind = id.slice(id.indexOf("-") + 1);
+  return /^\d+$/.test(kind) ? Number(kind) : /airship|bowser/.test(kind) ? 99 : 50;
+};
+const levels = stages.filter((stage) => stage.category === "course" && !/bro|treasure-ship/.test(stage.id))
+  .sort((a, b) => a.world - b.world || levelOrder(a.id) - levelOrder(b.id) || a.id.localeCompare(b.id))
+  .map((stage) => {
+    const kind = stage.id.slice(stage.id.indexOf("-") + 1);
+    return { id: stage.id, name: /^\d+$/.test(kind) ? `World ${stage.world}-${kind}` : `World ${stage.world}: ${kind.replace(/-/g, " ")}` };
+  });
+if (settings.level && !levels.some((level) => level.id === settings.level))
+  throw Error(`There is no level ${settings.level} to play alone. Try one of: ${levels.map((level) => level.id).join(", ")}.`);
+/** The saved entrance of the level chosen to be played alone. */
+async function levelEntrance() {
+  const stage = stages.find((stage) => stage.id === settings.level)!;
+  const failed = (await prepareEntrances(work, [stage])).get(stage.id);
+  if (failed) throw Error(`Level ${stage.id} could not be entered: ${failed}`);
+  return { world: stage.world, lives: null, oneWorld: false, startState: join(work, "entrances", stage.id + ".state"), maxVisits: 1 };
+}
+// The patches the window offers: those in patches/, and any given on the command line.
+const patchFiles = () => {
+  let found: string[] = [];
+  try {
+    found = readdirSync("patches").filter((name) => name.toLowerCase().endsWith(".ips")).sort().map((name) => "patches/" + name);
+  } catch {}
+  return [...new Set([...found, ...settings.patches])];
+};
+const panelSettings = () => ({ ...settings, patchFiles: patchFiles(), levels });
 // With the window, the game waits at the title screen for the Start button
 // and the server stays up for another game after a reset. --start begins at
 // once and --once ends the process with the game.
@@ -305,7 +360,31 @@ watch?.onControl((message) => {
     if (!Number.isInteger(startWorld) || startWorld < 1 || startWorld > 8) return watch.controls({ error: "Starting world must be from 1 to 8." });
     if (!["sdk", "mock"].includes(String(message.player))) return watch.controls({ error: "Choose who plays." });
     if (message.player === "sdk" && !/^wss?:\/\/\S+$/.test(address)) return watch.controls({ error: "The SDK address must start with ws:// or wss://." });
-    Object.assign(settings, { lives, world: startWorld, player: message.player, address });
+    const compound = Number(message.compoundFrames), chains = Number(message.compoundOptions), thinkMs = String(message.thinkMs ?? "0").trim() || "0";
+    const level = String(message.level ?? "");
+    if (level && !levels.some((entry) => entry.id === level)) return watch.controls({ error: "Choose one of the levels listed." });
+    if (!Number.isInteger(compound) || compound < 0 || compound > 600)
+      return watch.controls({ error: "The compound move length must be from 0 to 600 frames." });
+    if (!Number.isInteger(chains) || chains < 1 || chains > 9) return watch.controls({ error: "Compound options must be from 1 to 9." });
+    try {
+      thinking = thinkTimes(thinkMs);
+    } catch (error) {
+      return watch.controls({ error: error.message });
+    }
+    Object.assign(settings, { lives, world: startWorld, player: message.player, address, thinkMs, compoundFrames: compound,
+      compoundOptions: chains, oneWorld: Boolean(message.oneWorld), level });
+    pressStart();
+  } else if (message.control === "patches" && pressStart) {
+    // Only at the title screen: the game is restarted on the patched ROM, back to the title screen.
+    const chosen = Array.isArray(message.patches) ? message.patches.map(String) : [];
+    const missing = chosen.find((name) => !patchFiles().includes(name) || !existsSync(name));
+    if (missing) return watch.controls({ error: `The ROM patch ${missing} does not exist.` });
+    settings.patches = chosen;
+    if (chosen.length) process.env.ROM_PATCHES = chosen.join(",");
+    else delete process.env.ROM_PATCHES;
+    console.log(chosen.length ? `ROM patches: ${chosen.join(", ")}. Reloading the title screen.` : "No ROM patches. Reloading the title screen.");
+    watch.controls({ ...panelSettings(), error: null });
+    abort.abort();
     pressStart();
   } else if (message.control === "timing") {
     // Timing can be changed at any time, also while a game runs.
@@ -342,14 +421,25 @@ watch?.onControl((message) => {
 const pressed = (set: (resolve: (() => void) | null) => void) =>
   new Promise<void>((resolve) => set(() => (set(null), resolve())));
 
+// Set when the game about to start is a single level: where it starts and how it is limited.
+let single: Awaited<ReturnType<typeof levelEntrance>> | null = null;
 async function waitForStart() {
+  single = null;
   for (;;) {
-    watch.controls({ state: "title", ...settings, ...timingShown() });
+    watch.controls({ state: "title", ...panelSettings(), ...timingShown() });
     await pressed((resolve) => (pressStart = resolve));
     if (abort.signal.aborted) return;
+    let entrance: Awaited<ReturnType<typeof levelEntrance>> | null = null;
     try {
       watch.controls({ state: "connecting", ...settings, error: null });
+      if (settings.level) entrance = await levelEntrance();
+    } catch (error) {
+      watch.controls({ error: error.message });
+      continue;
+    }
+    try {
       await connect();
+      single = entrance;
       break;
     } catch (error) {
       link?.close();
@@ -357,9 +447,15 @@ async function waitForStart() {
       watch.controls({ error: `Could not connect to the Neuro SDK at ${settings.address}: ${String(error.message).replace(/^Gary /, "")}.` });
     }
   }
+  if (single) {
+    watch.controls({ state: "running", ...settings, error: null });
+    console.log(`Starting: ${settings.player === "mock" ? "the mock" : "the SDK at " + settings.address} plays level ${settings.level} once, with one life.`);
+    return single;
+  }
   watch.controls({ state: "running", ...settings, error: null });
-  console.log(`Starting: ${settings.player === "mock" ? "the mock" : "the SDK at " + settings.address} plays, world ${settings.world}, ${settings.lives} lives.`);
-  return { world: settings.world, lives: settings.lives };
+  console.log(`Starting: ${settings.player === "mock" ? "the mock" : "the SDK at " + settings.address} plays, world ${settings.world}, ${settings.lives} lives` +
+    `${settings.oneWorld ? ", this world only" : ""}; compound moves ${settings.compoundFrames ? settings.compoundFrames + " frames, " + settings.compoundOptions + " options" : "off"}.`);
+  return { world: settings.world, lives: settings.lives, oneWorld: settings.oneWorld };
 }
 
 const cleanUp = () => {
@@ -380,12 +476,15 @@ try {
     const playsMock = () => settings.player === "mock";
     try {
       if (!interactive) await connect();
+      // Without the window there is no Start button: a level given on the command line is set up here.
+      if (!interactive && settings.level) single = await levelEntrance();
       const result: any = await playCampaign({
-        work: join(work, "game-" + game), watch, signal: abort.signal, world: settings.world, startItems, startState: option("start-state") ?? null,
-        lives: interactive || option("lives") ? settings.lives : null,
+        work: join(work, "game-" + game), watch, signal: abort.signal, world: !interactive && single ? single.world : settings.world, startItems,
+        startState: (!interactive && single?.startState) || (option("start-state") ?? null),
+        lives: !interactive && single ? null : interactive || option("lives") ? settings.lives : null,
         continueLives: option("continue-lives") ? number("continue-lives", 4, 1, 99) : null,
         waitForStart: interactive ? waitForStart : null,
-        maxVisits: number("max-visits", 400, 1, 100000), oneWorld: flag("one-world"),
+        maxVisits: !interactive && single ? 1 : number("max-visits", 400, 1, 100000), oneWorld: settings.oneWorld,
         chooseMap: (turn) => (playsMock() ? mockMap(turn) : garyMap(turn)),
         playStage: (visit) => (playsMock() ? mockStage(visit) : garyStage(visit)),
         log(row) {
@@ -395,6 +494,9 @@ try {
           else console.log(JSON.stringify(row));
         },
       });
+      // A level played alone ends with how that one visit went.
+      if (single && result.visits.length && !result.outcome.startsWith("Game cleared"))
+        result.outcome = result.visits[0].won ? `Level ${settings.level} cleared.` : `Level ${settings.level} not cleared. ${result.visits[0].outcome}`;
       if (watch) {
         watch.update({ phase: "Finished", last: result.outcome });
         result.stream = await watch.finish();

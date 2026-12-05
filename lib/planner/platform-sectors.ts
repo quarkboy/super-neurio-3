@@ -2,7 +2,7 @@ import { stageTile } from "./stage-routes.ts";
 
 // Immutable cache format. Each edge is tagged for every form that can use it.
 // Suits with the same body size share the flood fill and motion samples.
-export const sectorVersion = 61;
+export const sectorVersion = 64;
 const AIR = 0,
   LEDGE = 1,
   SOLID = 2,
@@ -77,6 +77,8 @@ type Edge = {
   lift?: number;
   board?: boolean;
   barriers?: number[];
+  // A way down by standing on a falling donut lift until it drops.
+  donut?: boolean;
 };
 type Layer = {
   height: number;
@@ -669,6 +671,52 @@ export function buildSectors(
 // Immutable disk data stays valid across lives. Rebuild support runs only
 // on affected rows. Also reconsider jumps crossing the edit, even when
 // neither endpoint changed. Such a jump may have been impossible before.
+/**
+ * The map with the ways down that falling donut lifts give. A donut lift set into a floor
+ * over a shaft drops when Mario stands on it and carries him down: to a floor at the bottom
+ * of the shaft, or to one beside it that he steps onto as the lift passes. (Bowser's castle
+ * is built on two of these: the first hall and the middle corridor each end at one.)
+ * `donuts` are the lifts' cells.
+ */
+export function withDonutDrops(d: SectorData, donuts: Iterable<number>): SectorData {
+  const open = (c: number, r: number) => r < d.rows && at(d, c, r) < SOLID;
+  const layers = d.layers.map((layer) => {
+    const edges = { ...layer.edges }, views = { ...layer.views };
+    const forms = layer.height === 16 ? SMALL : TALL;
+    // Given a map that has them already, they are worked out afresh, not added twice.
+    for (const id of Object.keys(edges))
+      if (edges[id].some((e) => e.donut)) {
+        edges[id] = edges[id].filter((e) => !e.donut);
+        views[id] = formViews(edges[id], layer.height);
+      }
+    for (const cell of donuts) {
+      const col = cell % d.cols, row = Math.floor(cell / d.cols);
+      const from = layer.platforms.find((p) => p.top === row * 16 && p.left <= col * 16 && p.right > col * 16);
+      if (!from || !open(col, row + 1)) continue;
+      const landings: Platform[] = [];
+      for (let r = row + 1; r < d.rows; r++) {
+        if (!open(col, r)) {
+          const floor = layer.platforms.find((p) => p.top === r * 16 && p.left <= col * 16 && p.right > col * 16);
+          if (floor) landings.push(floor);
+          break;
+        }
+        for (const side of [-1, 1]) {
+          const beside = layer.platforms.find((p) => p.top === (r + 1) * 16 && (side > 0 ? p.left === (col + 1) * 16 : p.right === col * 16));
+          if (beside && open(col + side, r) && open(col + side, r - 1)) landings.push(beside);
+        }
+      }
+      for (const to of landings) {
+        if (to.id === from.id) continue;
+        edges[from.id] = [...edges[from.id], { to: to.id, fromX: col * 16 + 8, x: clamp(col * 16 + 8, to.left + 8, to.right - 8), y: to.top,
+          cost: 16 + (to.top - from.top), forms, action: "drop", shell: false, flight: false, donut: true }];
+        views[from.id] = formViews(edges[from.id], layer.height);
+      }
+    }
+    return { ...layer, edges, views };
+  });
+  return { ...d, layers };
+}
+
 export function repairSectors(
   base: SectorData,
   tiles: number[],
@@ -887,8 +935,10 @@ export function exitFooting(d: SectorData, exit: { name: string; x: number; y: n
   if (exit.name.endsWith("pipe") && exit.name !== "side pipe" &&
       [col, col - 1].every((c) => empty(at(d, c, row + 1)) || isRide(at(d, c, row + 1))))
   {
+    // Up to five tiles of air under the mouth: a standing jump still reaches it from there
+    // (measured in the lower room of 5-7, whose up pipe hangs that far above its blocks).
     const under = (real: boolean) => {
-      for (let r = row + 2; r <= row + 5; r++)
+      for (let r = row + 2; r <= row + 6; r++)
         if (!empty(at(d, col, r)) && (!real || !isRide(at(d, col, r)))) return { x: exit.x, feet: r * 16 };
       return null;
     };
@@ -958,7 +1008,11 @@ export function sectorRoute(
   suit: number,
   held: boolean,
   flightReady = false,
-  {allowShellAcquisition = true, avoid, riding}: {allowShellAcquisition?: boolean; avoid?: (e: Edge) => boolean;
+  {allowShellAcquisition = true, avoid, surcharge, riding}: {allowShellAcquisition?: boolean;
+    // Connections to cost more: given the connection and the id of the platform it leaves from.
+    avoid?: (e: Edge, from: string) => boolean;
+    // What a connection costs on top of its length, for a landing that is risky to make.
+    surcharge?: (e: Edge) => number;
     // What Mario is standing on at the start: a steerable lift, a fixed one,
     // or no lift (null). Left out when not known.
     riding?: "any" | "fixed" | null} = {},
@@ -1032,7 +1086,7 @@ export function sectorRoute(
         n.g + Math.abs(n.x - e.fromX) + e.cost + (e.shell && !held ? 180 : 0) +
         // A connection the motor has failed to make stays usable, but any
         // other way round is cheaper.
-        (avoid?.(e) ? avoidCost : 0);
+        (avoid?.(e, n.id) ? avoidCost : 0) + (surcharge?.(e) ?? 0);
       if (g >= (costs.get(key) ?? Infinity)) continue;
       costs.set(key, g);
       queue.push({

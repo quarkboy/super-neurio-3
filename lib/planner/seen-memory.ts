@@ -157,6 +157,12 @@ export class SeenMemory {
     const moving = r[RAM.LEVEL_JUNCTION] || r[RAM.PIPE_STATE];
     if (this.departure) {
       if (moving) return;
+      // Through a door into a vertical room, the game clears the junction
+      // about twenty frames before it stands Mario at the door. Until then his
+      // coordinates are left over from the room before, and the arrival would
+      // be recorded where no door is. A vertical room is one screen wide, so
+      // a screen number other than zero is the sign of it.
+      if (r[RAM.LEVEL_VERT_FLAG] && r[RAM.PLAYER_X_HI]) return;
       const { room, entrance } = this.departure;
       if (
         key !== room ||

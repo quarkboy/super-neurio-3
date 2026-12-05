@@ -19,6 +19,7 @@ import {
   sectorRoute,
   switchSwap,
   tileMaterials,
+  withDonutDrops,
   withGrabsLifted,
   withHiddenBumped,
   withPerches,
@@ -134,12 +135,19 @@ export function reachableShell(
   )[0];
 }
 
+// What a landing on a falling donut lift adds to a route's cost.
+const DONUT_LANDING = 200;
+
 export class CourseSectorRoutes {
   atlas: Atlas;
   // Which kind of directional lift Mario is standing on right now, set by
   // the director before it asks for a route: a steerable one, a fixed one or none.
   riding: "any" | "fixed" | null = null;
   private active = new Map<number, SectorData>();
+  // The cells that are falling donut lifts, by layout, as they have been seen in the live room.
+  // (One that has dropped is not a tile until it comes back, so they are gathered over time.)
+  private donuts = new Map<number, Set<number>>();
+  private dropped = new Map<number, { lifts: number; graph: SectorData }>();
   private portals = new Map<number, Portal[]>();
   constructor(atlas: Atlas) {
     this.atlas = atlas;
@@ -205,10 +213,29 @@ export class CourseSectorRoutes {
     // Riding a lift, Mario stands on no tile. The map's nearest platform is
     // then where he is headed, not where he is: aim for it before anything
     // beyond it, or a drop back to the floor reads as progress.
+    const solid = (x: number, y: number) => graph.tiles[Math.floor(y / 16) * graph.cols + Math.floor(x / 16)] > 0;
+    // A wall no jump clears: six tiles of it standing above a floor at `top`.
+    const tallWall = (x: number, top: number) => [16, 32, 48, 64, 80, 96].every(up => solid(x, top - up));
+    // A one-tile stub in front of such a wall is where the scrolling screen catches Mario,
+    // and a landing cannot be walked or jumped to when a wall stands between it and him
+    // unbroken from the lower of the two to six tiles above the higher. The way on is over
+    // the top, by whatever is moving there (the cloud lifts of 6-2). A wider landing that
+    // ends at a wall is another matter, and so is a wall with a way through lower down: in
+    // 6-7 the way on from those is down, through a donut lift.
+    const walled = (s: {left: number; right: number; top: number}) => {
+      if (s.right - s.left <= 16 && tallWall(s.right + 8, s.top)) return true;
+      const high = Math.min(s.top, pose.feet), low = Math.max(s.top, pose.feet);
+      for (let x = (Math.floor(pose.x / 16) + 1) * 16 + 8; x < s.left; x += 16) {
+        let unbroken = true;
+        for (let y = high - 96; y < low && unbroken; y += 16) unbroken = solid(x, y);
+        if (unbroken) return true;
+      }
+      return false;
+    };
     const under = graph.tiles[Math.floor(pose.feet / 16) * graph.cols + Math.floor(pose.x / 16)];
     if (!ram[0xd8] && !(under > 0)) {
       const next = footingPlatform(graph, layer, pose);
-      if (next && Math.abs(next.top - pose.feet) > 4 && next.right > pose.x - 8 && next.left >= pose.camera)
+      if (next && !walled(next) && Math.abs(next.top - pose.feet) > 4 && next.right > pose.x - 8 && next.left >= pose.camera)
         return {x: Math.max(next.left + 8, Math.min(next.right - 8, pose.x)), y: next.top,
           left: next.left, right: next.right, label: "platform"};
     }
@@ -231,7 +258,6 @@ export class CourseSectorRoutes {
     // Under a ledge with a wall ahead there is no way on at this height: the
     // ledge overhead, where it runs on past the wall, is. Its near lip is
     // behind Mario, so the takeoff is back there.
-    const solid = (x: number, y: number) => graph.tiles[Math.floor(y / 16) * graph.cols + Math.floor(x / 16)] > 0;
     const wall = [16, 32, 48].map(dx => pose.x + dx).find(x => solid(x, pose.feet - 1));
     if (wall !== undefined) {
       // The takeoff is ground at Mario's height under or just short of the lip,
@@ -261,7 +287,7 @@ export class CourseSectorRoutes {
       return true;
     };
     const next = layer.platforms.filter(s => s !== footing && s.left >= Math.max(pose.x,pose.camera) &&
-      s.left <= exit.x && s.top >= pose.cameraY && s.top < pose.cameraY + 240 && !pocket(s))
+      s.left <= exit.x && s.top >= pose.cameraY && s.top < pose.cameraY + 240 && !pocket(s) && !walled(s))
       .sort((a,b) => a.left-b.left || Math.abs(a.top-pose.feet)-Math.abs(b.top-pose.feet))[0];
     if (!next) return null;
     return {x:next.left+8, y:next.top, left:next.left, right:next.right, label:"platform"};
@@ -390,7 +416,21 @@ export class CourseSectorRoutes {
         above = stageTile(cart, sw.x >> 4, (sw.y >> 4) - 1, best.layout.vertical);
       this.switches.set(best.id, brick === 0x70 ? "brick" : above === 0xf2 ? "out" : "spent");
     }
-    const graph = repairSectors(best.graph, best.tiles, best.changed);
+    let graph = repairSectors(best.graph, best.tiles, best.changed);
+    if (!best.layout.vertical) {
+      const lifts = this.donuts.get(best.id) ?? new Set<number>();
+      for (let row = 0; row < graph.rows; row++)
+        for (let col = 0; col < graph.cols; col++) if (stageTile(cart, col, row) === 0x5b) lifts.add(row * graph.cols + col);
+      if (lifts.size) {
+        this.donuts.set(best.id, lifts);
+        // The lifts are ways down as well as floor. Worked out again only when the map or the lifts known change.
+        const made = this.dropped.get(best.id);
+        if (made?.graph !== graph || made.lifts !== lifts.size) {
+          graph = withDonutDrops(graph, lifts);
+          this.dropped.set(best.id, { lifts: lifts.size, graph });
+        }
+      }
+    }
     this.active.set(best.id, graph);
     if (room) {
       this.portals.set(
@@ -790,7 +830,17 @@ export class CourseSectorRoutes {
       seen.set(key, n.cost);
       const layout = layouts[n.id],
         graph = graphOf(n.id);
-      const stalled = avoid.filter((a) => a.room === layout.key && a.action !== "reach");
+      const stalled = avoid.filter((a) => a.room === layout.key && a.action !== "reach" && a.action !== "exit");
+      // A jump that needs a run-up (one rising five tiles) cannot be counted on from a platform
+      // made of donut lifts: they sink while Mario runs across them. In Bowser's castle the way
+      // up to the upper door by smaller jumps is longer on the map and far more reliable.
+      const lifts = this.donuts.get(n.id);
+      const sinking = (from: string) => {
+        if (!lifts) return false;
+        const [row, left, right] = from.split("/").map(Number);
+        for (let col = left; col <= right; col++) if (!lifts.has(row * graph.cols + col)) return false;
+        return true;
+      };
       const test = (name, x, y) => {
         const path = sectorRoute(
           graph,
@@ -804,12 +854,20 @@ export class CourseSectorRoutes {
             // level is known to place an enemy that leaves one.
             allowShellAcquisition: Boolean(this.shellByLayout.get(n.id) || layout.carriers?.length),
             ...(n.first === null && graph.lifts && { riding: this.riding }),
-            ...(stalled.length && { avoid: (e) => stalled.some((a) => Math.abs(a.x - e.x) <= 40 && Math.abs(a.y - e.y) <= 48) }),
+            ...((stalled.length || lifts) && { avoid: (e, from) => stalled.some((a) => Math.abs(a.x - e.x) <= 40 && Math.abs(a.y - e.y) <= 48) ||
+              Boolean(e.runUp && sinking(from)) }),
+            // A donut lift is nowhere to stand for long, and a miss from one is usually a fall: each
+            // landing on one costs about as much as two ordinary jumps. Between two ways on, the one
+            // with fewer of them wins unless it is much the longer. In Bowser's castle that is the
+            // middle corridor (three such landings), not the climb to the upper door (seven).
+            ...(lifts && { surcharge: (e) => (sinking(e.to) ? DONUT_LANDING : 0) }),
           },
         );
         if (!path) return null;
         if (!path.first && avoid.some((a) => a.room === layout.key && a.action === "reach" && a.x === x && a.y === y))
           path.cost += avoidCost;
+        // An exit the route kept failing to get to, whatever the connection it failed at.
+        if (avoid.some((a) => a.room === layout.key && a.action === "exit" && a.x === x && a.y === y)) path.cost += avoidCost;
         return {
           cost: n.cost + path.cost,
           first: n.first ?? { name, x, y, path },

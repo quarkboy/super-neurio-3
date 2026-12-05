@@ -13,6 +13,7 @@ const forms = [
 const actors = {
   0x0e: "Koopaling",
   0x26: "riding log platform",
+  0x2c: "cloud lift",
   0x2f: "Boo",
   0x27: "horizontally moving platform",
   0x28: "vertically moving platform",

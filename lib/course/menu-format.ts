@@ -25,6 +25,32 @@ export function courseMenuRevision(stageId: string, compact: boolean) {
   return compact && isCombatStage(stageId) ? 30 : 28;
 }
 
+// How long Mario has to have gone nowhere before giving the life up is offered: this many
+// decisions in a row on this life, all within about one screen.
+const STUCK_TURNS = 30;
+
+/**
+ * A move that gives this life up, for when Mario is stuck: he has missed the Starman of 7-7,
+ * say, and nothing is left but to wait out the clock. Only a move that was tested and killed
+ * him every time counts; where none is in reach, none is offered. Not in a boss fight, and
+ * not while the screen scrolls by itself, which settles things soon enough.
+ */
+function lifeToGiveUp(v, key: string, history, busy: boolean) {
+  if (busy) return null;
+  const recent = history.slice(-STUCK_TURNS);
+  if (recent.length < STUCK_TURNS || recent.some((row) => row.attempt !== v.attempt || row.room !== key || !row.from))
+    return null;
+  const span = (pick: (row) => number) => Math.max(...recent.map(pick)) - Math.min(...recent.map(pick));
+  if (span((row) => row.from.x) > 256 || span((row) => row.from.feet) > 240) return null;
+  let quickest: string | null = null;
+  for (const [id, move] of v.byId) {
+    const risk = v.risks?.[id];
+    if (!risk?.samples || risk.survived !== 0 || v.considered[id]?.transition || !v.considered[id]?.end) continue;
+    if (!quickest || move.masks.length < v.byId.get(quickest).masks.length) quickest = id;
+  }
+  return quickest && { id: quickest, move: v.byId.get(quickest), considered: v.considered[quickest], risk: v.risks[quickest], order: v.orders[quickest] };
+}
+
 export function presentMenu(v, p, _legacyNotes, compact, stageId = "", history = []) {
   const pos = position(p);
   const r = ram(p);
@@ -193,6 +219,7 @@ export function presentMenu(v, p, _legacyNotes, compact, stageId = "", history =
     const attack = directStomp(v, v.recommended);
     if (attack) recommendStomp(v, attack);
   }
+  const quit = lifeToGiveUp(v, roomKey(p), history, Boolean(encounter) || survivingScroll || sinking);
   if (history.length && !survivingScroll && !sinking) applyLoopGuidance(v, p, history);
   const ranked = sandRanked ?? scrollRanked ?? v.loopGuidance?.ids ?? rankMenu(v);
   const keep = new Set(ranked.slice(0, 5));
@@ -241,6 +268,18 @@ export function presentMenu(v, p, _legacyNotes, compact, stageId = "", history =
   v.compactChoices = keep;
   v.shortlistRevision = courseMenuRevision(stageId, true);
   const ids = compact ? ranked.filter((id) => keep.has(id)) : ranked;
+  // Giving the life up goes last, whatever else is on the list, and says what it costs.
+  v.giveUp = undefined;
+  // Not when every move left is fatal anyway: then there is nothing to choose.
+  if (quit && ids.some((id) => id !== quit.id)) {
+    if (ids.includes(quit.id)) ids.splice(ids.indexOf(quit.id), 1);
+    ids.push(quit.id);
+    v.byId.set(quit.id, { ...quit.move, kind: `Give up this life, which starts the stage again (${quit.move.kind || quit.id})` });
+    v.considered[quit.id] = quit.considered;
+    v.risks[quit.id] = quit.risk;
+    v.orders[quit.id] = quit.order;
+    v.giveUp = quit.id;
+  }
   v.ranked = ids;
   v.recommended = v.noSuggestion ? undefined : ids[0];
   const orders = {};

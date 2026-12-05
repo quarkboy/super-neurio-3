@@ -86,8 +86,11 @@ Open <http://127.0.0.1:4183/>. The game waits at the title screen. In the panel 
 
 - **Who plays**: the mock player or the Neuro SDK.
 - **Starting world** and **starting lives**.
+- **Play a single level**: in place of a whole game, any one of the 91 courses, fortresses, airships and the like, played once from its entrance with one life. The starting world and lives then have no say.
+- **Game options**, folded under the start settings: the mock's thinking time, the compound move length and how many options are compound, stopping when the starting world is cleared, and the ROM patches in `patches/`. Changing a patch reloads the title screen with the patched ROM.
 - **Start game** begins. **Full reset** throws the game away and returns to the title screen.
 - **Enable sound**, at the top right, turns on the game's audio.
+- **Pause**, beside it, stops the picture, the sound and the game where they are, until it is pressed again. Any other button except the timing ones ends the pause first.
 
 The first time a stage is entered its layout is analysed and cached under `run/`, which takes a few seconds.
 
@@ -98,7 +101,7 @@ The panel also has two folded sections:
 
 For a streaming tool such as OBS, add the page as a browser source. `?sound` in the address turns sound on without a click, and `?hide=numbers,arrow` hides annotations.
 
-Useful options, after the launcher's name or after `npm run gary:campaign --`:
+Useful options, after the launcher's name or after `npm run gary:campaign --`. Those the panel also has only set what it starts with:
 
 | Option | Meaning |
 |---|---|
@@ -110,6 +113,7 @@ Useful options, after the launcher's name or after `npm run gary:campaign --`:
 | `--compound-options=3` | How many of the options in each list are made compound |
 | `--patch=patches/neuro-small.ips` | Apply these ROM patches first, separated by commas (see below) |
 | `--one-world` | End the game when the starting world is cleared |
+| `--level=4-fort-2` | Play that one level, once, with one life, in place of a whole game |
 | `--items=8,8,8` | Start with these item ids in the inventory (a development aid; 8 is a P-Wing) |
 | `--wing-for=6-5` | The mock uses a P-Wing, if it carries one, before entering these stages (comma-separated) |
 | `--think-ms=1500-4000` | How long the mock takes over each decision, to imitate a model |
@@ -183,6 +187,8 @@ Inside a stage, one:
 Each stage decision is an action force whose state gives a decision number, Mario's condition, a short-term goal, what is nearby and the numbered moves.
 
 The first few moves in each list are compound. Such a line gives the first move with its forecast, then the moves that follow and where the whole of it ends: "Jump right → (287,368), 55f · safe · then run right ×2, jump right → ends at (520,368) after 160f in all". The follow-up moves are the ones the explorer would have suggested at each point, and the chain stops early when something needs a fresh decision: a new room, a fight, a suggested move that looks dangerous. Choosing the option plays the whole chain. In mock runs of all eight worlds this cut the number of decisions per minute of play by about a third, from about 41 to 25–28 in most worlds; pipe entries and other room changes still take a decision each. While the AI is thinking, the menus that would follow each compound option are prepared, so the next list is usually ready as soon as the move ends. Things that happen are sent as context messages: enemies stomped, power-ups, hits, lost lives, cleared stages, and the airship flying off.
+
+When Mario has gone nowhere for a while (thirty decisions in a row on one life, all within about a screen), the list gains a last option: "Give up this life, which starts the stage again". It is one of the tested moves that killed him, so it appears only where such a move is in reach. It is never the suggested move, the mock never takes it, and it is not offered in a boss fight or while the screen scrolls by itself.
 
 The integration follows the SDK's [best practices](https://github.com/VedalAI/neuro-sdk/blob/main/API/BEST_PRACTICES.md): one connection, action sets that change only between the map and a stage, every action answered, and each answer sent before the game acts on it.
 

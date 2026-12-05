@@ -242,7 +242,9 @@ export function stageDistances(cart: Buffer, columns: number, target: StageTarge
   for (let i = 0; i < size; i++) {
     const col = i % columns, row = Math.floor(i / columns);
     const tile = stageTile(cart, col, row, !!verticalRows);
-    weights[i] = tile === 0x32 ? 48 : tile >= 0x67 && tile <= 0x70 ? 70 : tile >= cart[0x1e98+(tile >> 6)] ? 0 :
+    // A falling donut lift ($5B) set into a floor is a way down through it, not a wall: in
+    // Bowser's castle it is the only way from the first hall to every door but the first.
+    weights[i] = tile === 0x32 || tile === 0x5b ? 48 : tile >= 0x67 && tile <= 0x70 ? 70 : tile >= cart[0x1e98+(tile >> 6)] ? 0 :
       tile >= cart[0x1e94+(tile >> 6)] ? 20 : 16;
   }
   const queue: number[] = [];

@@ -88,7 +88,31 @@ export async function openStreamWatch(options: StreamOptions = {}) {
   // Playback seconds waiting in the queue, counted at the full speed.
   // Includes what is already on its way to the page: the rest of a hold, for one.
   const bufferedS = () => (queuedFrames * frameMs) / speed / 1000 + queuedHoldMs / 1000 +
-    (state === "playing" ? Math.max(0, cursor - performance.now() - leadMs) / 1000 : 0);
+    (state === "playing" ? Math.max(0, cursor - clock() - leadMs) / 1000 : 0);
+  // The Pause button on the page: playback stops where it is and the game takes no more
+  // steps. While it is on, the playback clock stands still; when it comes off, everything
+  // that was scheduled moves later by as long as the pause lasted.
+  let pausedAt: number | null = null;
+  const clock = () => pausedAt ?? performance.now();
+  function setPaused(on: boolean) {
+    if (on === (pausedAt !== null)) return;
+    if (on) {
+      pausedAt = performance.now();
+      note({ paused: true });
+      broadcast({ paused: true });
+    } else {
+      const shift = performance.now() - pausedAt!;
+      pausedAt = null;
+      cursor += shift;
+      stallAt += shift;
+      if (audioClock !== null) audioClock += shift;
+      for (const mark of marks) mark.pts += shift;
+      note({ paused: false, ms: Math.round(shift) });
+      broadcast({ paused: false, shift });
+    }
+    panel = { ...panel, paused: on };
+    broadcast({ controls: panel });
+  }
 
   let cursor = 0, // playback clock time of the next thing to send
     state: "idle" | "playing" | "buffering" = "idle";
@@ -154,6 +178,7 @@ export async function openStreamWatch(options: StreamOptions = {}) {
   const idle = () => queue.length === 0;
 
   function pump() {
+    if (pausedAt !== null) return;
     const now = performance.now();
     if (state !== "playing") {
       // A menu that arrives while playback waits is shown at once.
@@ -219,7 +244,7 @@ export async function openStreamWatch(options: StreamOptions = {}) {
   }
   const pumpTimer = setInterval(pump, 4);
   const meterTimer = setInterval(() => {
-    const meter = { bufferS: Number(bufferedS().toFixed(2)), speed: Number(current.toFixed(3)), state,
+    const meter = { bufferS: Number(bufferedS().toFixed(2)), speed: Number(current.toFixed(3)), state: pausedAt !== null ? "paused" : state,
       base: speed, maxS, lowS, stalls: totals.stalls };
     broadcast({ meter });
     if (state !== "idle") note(meter);
@@ -256,7 +281,13 @@ export async function openStreamWatch(options: StreamOptions = {}) {
         // A button on the page: {"control":"start", ...} or {"control":"reset"}.
         try {
           const message = JSON.parse(text);
-          if (typeof message.control === "string") controlHandler(message);
+          // Pausing is the stream's own business. Any other button ends a pause first,
+          // so a reset or a start is not left waiting behind it.
+          if (message.control === "pause") setPaused(Boolean(message.on));
+          else if (typeof message.control === "string") {
+            if (message.control !== "timing") setPaused(false);
+            controlHandler(message);
+          }
         } catch {}
       }
     });
@@ -316,6 +347,8 @@ export async function openStreamWatch(options: StreamOptions = {}) {
         ...host,
         async next(cmd) {
           const single = cmd.op === "step" && cmd.frames === 1;
+          // A paused game takes no steps.
+          if (cmd.op === "step") while (pausedAt !== null && !closed) await delay(20);
           if (single) {
             await room();
             cmd = { ...cmd, preview: true, audio: true, png: true };
@@ -377,7 +410,7 @@ export async function openStreamWatch(options: StreamOptions = {}) {
       const promise = new Promise<boolean>((resolve) => {
         timer = setInterval(() => {
           if (closed) return void clearInterval(timer);
-          if (resting || state === "idle") return;
+          if (resting || state === "idle" || pausedAt !== null) return;
           if (state === "buffering" || bufferedS() <= seconds) {
             clearInterval(timer);
             resolve(true);

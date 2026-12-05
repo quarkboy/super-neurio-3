@@ -63,11 +63,15 @@ pub(super) fn on_deck(d: &Fork) -> bool {
     let x = player_x(d);
     let feet = coord(d, 0xa2, 0x87) + 32;
     (0..5).any(|i| {
+        let id = b.peek(0x671 + i);
+        // The cloud lift of 6-2 is four tiles wide; the other platforms are three.
+        let width = if id == 0x2c { 64 } else { 48 };
         matches!(
-            b.peek(0x671 + i),
-            0x26 | 0x27 | 0x28 | 0x36 | 0x37 | 0x38 | 0x3a | 0x3c | 0x3e | 0x44 | 0x54
+            id,
+            0x26 | 0x27 | 0x28 | 0x2c | 0x36 | 0x37 | 0x38 | 0x3a | 0x3c | 0x3e | 0x44 | 0x54
         ) && b.peek(0x661 + i) == 2
-            && (coord(d, 0x91 + i, 0x76 + i) - 4..coord(d, 0x91 + i, 0x76 + i) + 52).contains(&x)
+            && (coord(d, 0x91 + i, 0x76 + i) - 4..coord(d, 0x91 + i, 0x76 + i) + width + 4)
+                .contains(&x)
             && (feet - (coord(d, 0xa3 + i, 0x88 + i) + 1)).abs() <= 2
             && b.peek(0xd8) == 0
     })

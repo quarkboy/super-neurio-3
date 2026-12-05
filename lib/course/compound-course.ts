@@ -26,7 +26,10 @@ export async function openCompoundCourse(live, probe, stage, options, {
   targetFrames = 120,
   chains = 3,
   maxSteps = 8,
-}: { work: string; life?: number; targetFrames?: number; chains?: number; maxSteps?: number }) {
+  budgetMs = Infinity,
+}: { work: string; life?: number; targetFrames?: number; chains?: number; maxSteps?: number;
+  /** Once a chain has taken this long to play ahead it is offered as it stands. */
+  budgetMs?: number }) {
   const session = await openVerifiedCourse(live, probe, stage, options);
   if (!(targetFrames > 0) || chains < 1) return session;
   const hosts: any[] = [];
@@ -80,6 +83,7 @@ export async function openCompoundCourse(live, probe, stage, options, {
     let next: { id: string; view; label: string; prepared?: ChainStep["prepared"] } = { id, view, label: "" };
     const trace = [];
     lane.trace = trace;
+    const began = performance.now();
     try {
       while (steps.length < maxSteps) {
         if (token.cancelled) throw Error("No longer needed");
@@ -100,6 +104,11 @@ export async function openCompoundCourse(live, probe, stage, options, {
         endHash = row.nextHash;
         cleared = fork.won;
         if (!open || row.approach?.endRoom !== row.room || frames >= targetFrames) break;
+        // Every further step costs a whole menu on the copy. A run of very short ones (the
+        // four-frame coasting suggested in the water under 8-battleship, say) buys little
+        // play for that, and a chain that is slow to build holds the real menu up.
+        if (steps.length >= 4 && frames < 10 * steps.length) break;
+        if (performance.now() - began > budgetMs) break;
         const after = await fork.view();
         const menu = numberedCourseMenu(after, life);
         const suggested = menu.suggested && menu.ids[menu.suggested - 1];

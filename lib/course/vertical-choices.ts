@@ -169,6 +169,15 @@ export function verticalChoices(p: Packet, aim?: { x: number; y: number } | null
     if (pipe.y + 20 < at.feet)
       moves.push({ kind: "enter overhead pipe", mouth, masks: [0, ...hold(17, 90)] });
   }
+  // A door on Mario's floor: walk to it and press Up, as the horizontal menu
+  // does. Without this a route out through a door had no move to end on.
+  for (const door of verticalStageRoom(p).portals) {
+    if (door.name !== "door" || Math.abs(door.x - at.x) > 84 || Math.abs(door.y + 16 - at.feet) > 24) continue;
+    const dx = door.x - at.x,
+      dir = dx >= 0 ? 128 : 64;
+    for (const n of new Set([Math.ceil(Math.sqrt(35 * Math.abs(dx))), Math.ceil(Math.abs(dx) / 2)]))
+      moves.push({ kind: "enter up", masks: [...hold(dir, Math.min(n, 60)), ...hold(16, 65)] });
+  }
   const r = ram(p);
   // On a directional lift: stay aboard while it carries Mario, or hop to
   // turn the steerable kind, steering to come down on it again (it moves

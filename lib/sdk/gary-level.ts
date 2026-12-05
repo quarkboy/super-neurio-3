@@ -206,7 +206,8 @@ export async function playLevelWithGary(link: GaryLink, session, {
     pickedFor = "";
     const mode = autoPick();
     const pickForHer = () => {
-      const count = Object.keys(menu.orders).length;
+      // Never the option that gives the life up, which is last when it is offered.
+      const count = menu.choices ?? Object.keys(menu.orders).length;
       if (mode === "wait") order = addAutoWait(view);
       else chosen = mode === "random" ? 1 + Math.floor(Math.random() * count) : 1;
       automatic.set(decision, order ? "Mario waited for 30 frames" : "move " + chosen);

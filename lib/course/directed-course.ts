@@ -110,6 +110,11 @@ export async function openDirectedCourse(
   let flightTarget: {x: number; y: number; fromX: number; turn: number; room?: string} | null = null;
   let dryMisses = {room: "", turns: 0};
   let avoidedEdges = new Map<string, {until: number; room: string; action: string; x: number; y: number}>();
+  // How the route to each target has been getting on: its lowest cost so far and the turn that
+  // was reached. A target the route has come no nearer to in forty decisions has stalled as a
+  // whole, whichever of its connections Mario happens to be failing at.
+  const targetProgress = new Map<string, {best: number; at: number}>();
+  const TARGET_STALL = 40;
   function planningState() {
     return {advisor, sectors, atlas, seen, seekingShellGate, previousSource, roomNames, stalledEdges, blockedEdges, avoidedEdges};
   }
@@ -217,7 +222,9 @@ export async function openDirectedCourse(
       visits.push({turn, x: pose.x, feet: pose.feet});
       stalledEdges.set(edgeKey, visits);
       const span = (pick: (v) => number) => Math.max(...visits.map(pick)) - Math.min(...visits.map(pick));
-      if (visits.length >= 12 && span(v => v.x) < 112 && span(v => v.feet) < 96) {
+      // Not at a door that is slow to open (Bowser's, after he falls): there the wait is the way in.
+      const waiting = !fixed.path.first && room.portals?.some((t) => t.late && t.x === fixed.x && t.y === fixed.y);
+      if (visits.length >= 12 && span(v => v.x) < 112 && span(v => v.feet) < 96 && !waiting) {
         stalledEdges.delete(edgeKey);
         // Ask the map for another way first. Only when it has none does the
         // explorer take over the room for a while.
@@ -237,6 +244,21 @@ export async function openDirectedCourse(
       }
       if ((blockedEdges.get(edgeKey) ?? -1) > turn) fixed = null;
       else blockedEdges.delete(edgeKey);
+    }
+    // The same for a whole target: the climb up the falling donut lifts to the upper door of
+    // Bowser's castle fails at a different jump each time, so no one connection stalls. Another
+    // exit not yet tried is then the way to go, and this one costs more for the rest of the session.
+    if (fixed) {
+      const targetKey = [key, attempt, fixed.name, fixed.x, fixed.y].join("/");
+      const progress = targetProgress.get(targetKey) ?? {best: Infinity, at: turn};
+      if (fixed.path.cost < progress.best - 16) Object.assign(progress, {best: fixed.path.cost, at: turn});
+      targetProgress.set(targetKey, progress);
+      if (turn - progress.at >= TARGET_STALL && !room.portals?.some((t) => t.late && t.x === fixed.x && t.y === fixed.y)) {
+        const given = {room: key, action: "exit", x: fixed.x as number, y: fixed.y as number, until: Infinity};
+        avoidedEdges.set([key, "exit", fixed.x, fixed.y].join("/"), given);
+        targetProgress.delete(targetKey);
+        fixed = mapped([...avoid, given]) ?? fixed;
+      }
     }
     mappedEdge = fixed ? firstEdge(fixed) : null;
     if (process.env.COURSE_DEBUG)
@@ -420,8 +442,10 @@ export async function openDirectedCourse(
     onPreparationPhase?.("menu");
     const motor = room.verticalRows
       ? null
-      : await menu(live, p, room, follow, true, seen, samples, false, true, predictMotion,
-          {motionPolicy,groundSpeedPauses,swimEntry});
+      // The moves that stand on a falling donut lift and ride it down are made for a goal that lies
+      // below. Where the route's next connection is such a ride, its landing is that goal.
+      : await menu(live, p, edge?.donut ? {...room, goal: {name: "landing below the lift", x: edge.x, y: edge.y}} : room,
+          follow, true, seen, samples, false, true, predictMotion, {motionPolicy,groundSpeedPauses,swimEntry});
     const byId = motor ? new Map(motor.byId) : verticalChoices(p, edge?.action === "jump" ? edge : null);
     for (const move of sandEscapes(ram)) byId.set(move.id,move);
     // On or over a note block the high jump comes from pressing A as the block
@@ -673,7 +697,14 @@ export async function openDirectedCourse(
       const f = forecasts[i];
       if (!f || f.card || roomKey(f) !== key || move.transition) continue;
       // Walking into a pipe the route does not want carries Mario off somewhere else.
-      if (room.verticalRows && !move.mouth && Buffer.from(f.ram, "base64")[0x571]) move.strandedLanding = true;
+      // So does a move lined up with the route's mouth that goes into another on the way:
+      // pressing Down for a pipe further along, while standing on the mouth he has just
+      // come out of, takes him straight back down that one (the first pipe of 7-1).
+      if (room.verticalRows && Buffer.from(f.ram, "base64")[0x571]) {
+        const off = move.mouth ? Math.abs(position(f).x - move.mouth.x) % 256 : 0;
+        if (move.mouth && Math.min(off, 256 - off) > 20) move.mouth = undefined;
+        if (!move.mouth) move.strandedLanding = true;
+      }
       if (f.follow?.masks?.length) move.follow = witnessedEscape(f);
       else if (forcedScroll(p) && f.neutral_handoff) move.follow = witnessedRelease(f) ?? move.follow;
       // A foothold beside a wall Piranha Plant is never safe to stand on for

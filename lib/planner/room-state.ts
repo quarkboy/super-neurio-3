@@ -21,6 +21,13 @@ export function portalAt(
     if (doorTile(stageTile(c, col, row - 1, vertical))) return null;
     return { name: "door", junction: 3, x: col * 16 + 8, y: row * 16 + 16 };
   }
+  // The great door at the far side of each of Bowser's rooms, two tiles each way ($97 $98 over
+  // $99 $9A). It is the way out once he has fallen through the floor, but it only opens about
+  // fifteen seconds after that (measured: 900 frames): `late` says that standing at it with
+  // nothing happening is waiting, not being stuck.
+  if (tileset === 2 && t === 0x97 && stageTile(c, col + 1, row, vertical) === 0x98 &&
+      stageTile(c, col, row + 1, vertical) === 0x99 && stageTile(c, col + 1, row + 1, vertical) === 0x9a)
+    return { name: "door", junction: 3, x: (col + 1) * 16, y: row * 16 + 16, late: true };
   if ([0xad, 0xaf, 0xbd].includes(t) && stageTile(c, col + 1, row, vertical) === t + 1)
     return {
       name: t === 0xbd ? "exit pipe" : "pipe",
@@ -165,7 +172,10 @@ export function fixedRoom(packet: Packet): RoomState {
         name,
         x: c[i + 1] * 16 + 8,
         // The row is the low five bits; a boss entry can carry flags above them.
-        y: (c[i + 2] & 31) * 16 + 8,
+        // Boom Boom's upper nibble is which map lock the fortress opens (1 to 3),
+        // and he always starts in rows 16 to 31: for the second fortress of a
+        // world the low five bits alone would put him in the ceiling.
+        y: (name === "Boom Boom" ? 16 + (c[i + 2] & 15) : c[i + 2] & 31) * 16 + 8,
       });
   }
   const portals = [];

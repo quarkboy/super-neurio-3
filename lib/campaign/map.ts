@@ -35,6 +35,8 @@ export type Place = {
   path: [number, number][] | null;
   /** For a map pipe: the places to enter where it comes out, following further pipes on from there. Empty when there are none. */
   leads?: string[];
+  /** Entering it undoes progress that is long to win back, such as the way down World 5's tower. Listed last; the mock never takes it. */
+  retreat?: string;
 };
 /** Where the airship is once it has flown off after Mario lost a life on it, and what stands between him and it. */
 export type Airship = { spot: string; reachable: boolean; blockers: string[]; found: boolean };
@@ -182,16 +184,17 @@ export async function mapPlaces(host, packet, visits: Map<string, number>): Prom
     const pair = transitPairs.find((pair) => pair.includes(stage.id));
     return pair && stages.find((s) => s.id === pair[pair[0] === stage.id ? 1 : 0]);
   };
+  const here = new Set(options.map((place) => place.stage?.id));
   const beyond = new Map<string, Stage[]>();
   const comesOutAt = async (pipe: Stage) => {
     if (!beyond.has(pipe.id)) {
       const far = twin(pipe);
-      const found = far ? (await host.next({ op: "map_routes", from: [far.col >> 4, (far.col & 15) * 16, far.y] })).routes ?? [] : [];
+      // A far end Mario can walk to already: everything past it is on the list too. The search takes seconds.
+      const found = far && !here.has(far.id) ? (await host.next({ op: "map_routes", from: [far.col >> 4, (far.col & 15) * 16, far.y] })).routes ?? [] : [];
       beyond.set(pipe.id, found.map((route) => stageAt(world, route.page, route.x, route.y, c)).filter((stage) => stage && stage.id !== far?.id));
     }
     return beyond.get(pipe.id)!;
   };
-  const here = new Set(options.map((place) => place.stage?.id));
   for (const place of options) {
     if (place.stage?.category !== "transit" || !twin(place.stage)) continue;
     const leads: string[] = [],
@@ -209,8 +212,13 @@ export async function mapPlaces(host, packet, visits: Map<string, number>): Prom
     }
     place.leads = leads;
   }
+  // The tower in the sky of World 5 only goes down, and the way back is the whole climb again. It is worth it
+  // only when the airship has flown off to somewhere Mario cannot walk to from up here.
+  for (const place of options)
+    if (place.stage?.id === "5-tower-down" && !(ship && !routes.some(at)))
+      place.retreat = "one way: it goes back down to the ground, and Mario would have to climb the whole tower again to return";
   // Nearest first; a stage already tried gives way to ones that were not, and a pipe with nothing beyond it comes last.
-  const rank = (place: Place) => place.steps + 6 * place.visits + (place.leads ? (place.leads.length ? 3 : 1000) : 0);
+  const rank = (place: Place) => place.steps + 6 * place.visits + (place.leads ? (place.leads.length ? 3 : 1000) : 0) + (place.retreat ? 2000 : 0);
   options.sort((a, b) => rank(a) - rank(b));
   const seen = new Map<string, number>();
   for (const place of options) {
@@ -219,7 +227,7 @@ export async function mapPlaces(host, packet, visits: Map<string, number>): Prom
     if (n > 1) place.name += " " + n;
     const notes = [!place.steps && "Mario is standing on it",
       place.leads && (place.leads.length ? "comes out by " + list(place.leads.map((name) => name.replace(/^Fortress$/, "the Fortress")))
-        : "nothing new to enter where it comes out")].filter(Boolean);
+        : "nothing new to enter where it comes out"), place.retreat].filter(Boolean);
     place.text = place.name + (notes.length ? ` (${notes.join("; ")})` : "");
   }
   const items = inventory(packet);

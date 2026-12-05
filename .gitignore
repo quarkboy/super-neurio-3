@@ -14,6 +14,8 @@
 # Downloaded dependencies and build output
 /vendor/
 /target/
+# A second build kept beside the first, to compare one host against another
+/target-*/
 node_modules/
 
 # Release downloads built by scripts/package-release.ts

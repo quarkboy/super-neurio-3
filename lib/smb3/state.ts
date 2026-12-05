@@ -217,8 +217,10 @@ const RNG_ACTORS = new Set([
 // Seeded trajectories per move beside any other RNG actor. Never the live seed.
 const RNG_ACTOR_SAMPLES = 4;
 
+/** How wide a moving platform is. The cloud lift of 6-2 is four tiles (measured: Mario stands from 1 px before its left edge to 64 px past it); the rest are three. */
+export const deckWidth = (id: number) => (id === 0x2c ? 64 : 48);
 export const DECK_ACTORS = new Set([
-  0x26, 0x27, 0x28, 0x36, 0x37, 0x38, 0x3a, 0x3c, 0x3e, 0x44, 0x54,
+  0x26, 0x27, 0x28, 0x2c, 0x36, 0x37, 0x38, 0x3a, 0x3c, 0x3e, 0x44, 0x54,
 ]);
 
 export function standingDeckLabel(packet: Packet) {
@@ -233,7 +235,7 @@ export function standingDeckLabel(packet: Packet) {
     const ay = r[RAM.OBJ_Y_LO + i] + 256 * r.readInt8(RAM.OBJ_Y_HI + i);
     if (
       pose.x >= ax - 4 &&
-      pose.x < ax + 52 &&
+      pose.x < ax + deckWidth(id) + 4 &&
       Math.abs(pose.feet - (ay + 1)) <= 2
     ) {
       if (id === 0x54 || id === 0x3a) return "falling donut block";

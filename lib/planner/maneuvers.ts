@@ -466,22 +466,35 @@ export function maneuvers(packet: Packet, room) {
     if (!aboard || Math.abs(s.vx) > 0.3) {
       // The lift is a tile until Mario touches it, and an actor from then on.
       const lifts = new Set<number>();
-      for (let col = Math.floor((pose.x - 96) / 16); col <= Math.floor((pose.x + 96) / 16); col++)
+      // Anywhere on the screen's width: where the scrolling of 6-7 stops, Mario can be standing
+      // at the far end of the shelf from the one lift that leads down to the pipe.
+      // Nine tiles: the walk there and the wait on the lift still fit in one tested move (180 frames).
+      const REACH = 144;
+      for (let col = Math.floor((pose.x - REACH) / 16); col <= Math.floor((pose.x + REACH) / 16); col++)
         if (tileAt(c, col, row) === 0x5b) lifts.add(col);
       const r = ram(packet);
       for (let i = 0; i < 5; i++) {
         if (r[RAM.OBJ_STATE + i] !== 2 || r[RAM.OBJ_ID + i] !== 0x54) continue;
         const ax = r[RAM.OBJ_X_LO + i] + 256 * r[RAM.OBJ_X_HI + i];
         const ay = r[RAM.OBJ_Y_LO + i] + 256 * r.readInt8(RAM.OBJ_Y_HI + i);
-        if (Math.abs(ay + 1 - pose.feet) <= 2 && Math.abs(ax + 8 - pose.x) <= 96)
+        if (Math.abs(ay + 1 - pose.feet) <= 2 && Math.abs(ax + 8 - pose.x) <= REACH)
           lifts.add(Math.floor((ax + 8) / 16));
       }
-      for (const col of lifts) {
-        if (!hemmed(col)) continue;
+      // Every lift within a few tiles, as before; further off only the nearest, so the
+      // number of timings to test stays within what one probe takes.
+      const offset = (col: number) => Math.abs(col * 16 + 8 - pose.x);
+      const usable = [...lifts].filter(hemmed).sort((a, b) => offset(a) - offset(b));
+      const near = usable.filter((col) => offset(col) <= 96);
+      for (const col of near.length ? near : usable.slice(0, 1)) {
         const dx = col * 16 + 8 - pose.x;
         const toward = dx >= 0 ? 128 : 64;
         const back = dx >= 0 ? 64 : 128;
-        for (let walk = 0; walk <= 44; walk += 2) {
+        // A walk covers about 1.5 px a frame, so a lift further off needs longer walks: the
+        // same number of timings, moved out to its distance. For a lift within a few tiles
+        // they are the timings there always were, short ones included: Mario can be coasting
+        // toward it already.
+        const longest = Math.abs(dx) <= 96 ? 44 : Math.min(118, 2 * Math.round(Math.abs(dx) / 3) + 22);
+        for (let walk = longest - 44; walk <= longest; walk += 2) {
           add(LIFT_BOARD, [...repeat(toward, walk), ...repeat(0, 56)]);
           add(LIFT_BOARD, [
             ...repeat(toward, walk),

@@ -1,4 +1,5 @@
 import { observe, terrainCell } from "../smb3/smb3.ts";
+import { deckWidth } from "../smb3/state.ts";
 
 function exposed(cart, col, row) {
   const t = terrainCell(cart, col, row);
@@ -8,7 +9,7 @@ function exposed(cart, col, row) {
 }
 
 const deckIds = new Set([
-  0x26, 0x27, 0x28, 0x36, 0x37, 0x38, 0x3a, 0x3c, 0x3e, 0x44,
+  0x26, 0x27, 0x28, 0x2c, 0x36, 0x37, 0x38, 0x3a, 0x3c, 0x3e, 0x44,
 ]);
 export function deckAt(r, slot) {
   if (!deckIds.has(r[0x671 + slot]) || r[0x661 + slot] !== 2) return null;
@@ -21,7 +22,7 @@ export function deckAt(r, slot) {
     spawn: r[0x659 + slot],
     slot,
     left,
-    right: left + 48,
+    right: left + deckWidth(r[0x671 + slot]),
     top,
     vy: r.readInt8(0xd0 + slot) / 16,
     vx: r.readInt8(0xbe + slot) / 16,

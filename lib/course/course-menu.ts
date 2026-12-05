@@ -66,7 +66,11 @@ export function numberedCourseMenu(view, attemptLimit?: number) {
     .map(line => line.split(" Screen goal: ")[0]);
   const life = view.livesRemaining != null ? view.livesRemaining + " lives remaining" :
     "Life " + view.attempt + (Number.isFinite(attemptLimit) ? " of " + attemptLimit : "");
-  return {ids, orders, suggested, hint, levelGoal:view.aim, roomGoal:view.roomGoal ?? view.aim,
+  // The option that gives the life up, when one is offered: always the last. A player that
+  // picks at random, or by the mock's dice, picks among the others (`choices` of them).
+  const giveUp = numberOf(view.giveUp) || undefined;
+  return {ids, orders, suggested, hint, giveUp, choices: giveUp ? ids.length - 1 : ids.length,
+    levelGoal:view.aim, roomGoal:view.roomGoal ?? view.aim,
     roomVisit:[view.attempt,view.roomKey,view.entry].join("/"),
     observation: ["Short-term goal: " + view.screenGoal,
       ...(lines.some(line=>/^Life \d+\./.test(line)) ? lines.map(line=>line.replace(/^Life \d+\./,life+".")) : [life+".",...lines]),

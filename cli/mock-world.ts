@@ -10,6 +10,7 @@
 //   npm run gary:mock -- --world=1 --first=0.9 --lives=10 [--seed=1]
 //     [--policy=random] [--stage=1-4] [--max-turns=2000] [--samples=8] [--out=run/dir]
 //     [--debug-turns=40-45] [--save-turn=40] [--save-inputs=1] [--compound=120]
+//     [--compound-budget=3000  ms a compound move may take to play ahead, as the continuous game allows]
 //
 // --stream=0.5 opens the buffered stream window at that playback speed, and
 // --think-ms=1500-4000 makes the mock take that long over each decision, as a
@@ -38,7 +39,7 @@ import { cart } from "../lib/smb3/memory.ts";
 import { describeStream, menuPaths, openStreamWatch } from "../lib/stream/watch.ts";
 
 const args = process.argv.slice(2);
-const known = ["world", "first", "lives", "seed", "stage", "max-turns", "samples", "out", "policy", "debug-turns", "save-turn", "save-goal", "save-inputs", "compound",
+const known = ["world", "first", "lives", "seed", "stage", "max-turns", "samples", "out", "policy", "debug-turns", "save-turn", "save-goal", "save-inputs", "compound", "compound-budget",
   "stream", "think-ms", "stream-port", "stream-hold-ms", "stream-max", "stream-low", "stream-floor", "stream-resume", "stream-wait", "stream-slew", "think-scale"];
 let savedGoal = false;
 for (const arg of args)
@@ -155,7 +156,14 @@ try {
         live = watch.wrap(live);
       }
       probe = await openEncounterHost(join(dir, "probe"), true, "deferred", undefined, true);
-      const entrance = await live.next({ op: "load", slot: "world1" });
+      let entrance = await live.next({ op: "load", slot: "world1" });
+      // MOCK_FORM=3 starts every life in that form (1 big, 2 fire, 3 raccoon, ...): a development aid
+      // for a place that only gives trouble to a Mario who is not small.
+      if (process.env.MOCK_FORM) {
+        for (const address of [0xed, 0x746]) await live.next({ op: "dev_poke", address, value: Number(process.env.MOCK_FORM) });
+        await live.next({ op: "save", slot: "world1" });
+        entrance = await live.next({ op: "load", slot: "world1" });
+      }
       if (fromState) {
         const cart = Buffer.from(entrance.cart, "base64");
         stage = stageAt(world, cart[0x1978], cart[0x197a], cart[0x1976], cart) ?? stage;
@@ -164,7 +172,7 @@ try {
       // --compound=120 makes the top options compound moves of about that many frames, as the continuous game does.
       session = await openCompoundCourse(live, probe, stage,
         { attempts: lives, samples, budget: 24, searchMs: 1000, topology },
-        { work: dir, targetFrames: Number(option("compound") ?? 0) });
+        { work: dir, targetFrames: Number(option("compound") ?? 0), budgetMs: Number(option("compound-budget") ?? Infinity) });
       const setupMs = performance.now() - started;
       while (!session.finished && session.history.length < maxTurns) {
         const prepareStarted = performance.now();
@@ -187,8 +195,8 @@ try {
         // MOCK_CHOICES=1,1,2 makes the first decisions these option numbers: a development aid for reproducing a recorded visit.
         const scripted = Number(process.env.MOCK_CHOICES?.split(",")[turns.length]);
         const choice = scripted >= 1 && scripted <= menu.ids.length ? scripted : policy === "random"
-          ? 1 + Math.floor(random() * menu.ids.length)
-          : mockChoice(random, menu.ids.length, first);
+          ? 1 + Math.floor(random() * menu.choices)
+          : mockChoice(random, menu.choices, first);
         const id = menu.ids[choice - 1];
         const shownMenu = { turn: view.turn, goal: view.screenGoal, goalRoom: view.roomKey, shortGoal: view.shortGoal,
           levelGoal: view.aim, roomGoal: view.roomGoal, hint: menu.hint ?? null, suggested: menu.suggested ?? null,

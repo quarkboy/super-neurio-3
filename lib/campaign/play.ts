@@ -35,7 +35,7 @@ export async function playCampaign({
   lives = null as number | null,
   startItems = null as number[] | null,
   startState = null as string | null,
-  waitForStart = null as null | (() => Promise<{ world?: number; lives?: number | null } | void>),
+  waitForStart = null as null | (() => Promise<{ world?: number; lives?: number | null; oneWorld?: boolean; startState?: string | null; maxVisits?: number } | void>),
   signal = undefined as AbortSignal | undefined,
   maxVisits = 400,
   oneWorld = false,
@@ -49,8 +49,12 @@ export async function playCampaign({
   watch?: any;
   world?: number;
   lives?: number | null;
-  /** Called with the game at the title screen; the game starts when it resolves, with any settings it gives. */
-  waitForStart?: null | (() => Promise<{ world?: number; lives?: number | null } | void>);
+  /**
+   * Called with the game at the title screen; the game starts when it resolves, with any settings it gives.
+   * `lives: null` leaves the lives as they are; `startState` and `maxVisits` are as the options of those names
+   * (a state saved at a stage's entrance and one visit play that stage alone).
+   */
+  waitForStart?: null | (() => Promise<{ world?: number; lives?: number | null; oneWorld?: boolean; startState?: string | null; maxVisits?: number } | void>);
   /** Aborting it stops the campaign at the next frame. */
   signal?: AbortSignal;
   /** Development aid: a saved game on the world map to carry on from, in place of a new game. */
@@ -161,7 +165,10 @@ export async function playCampaign({
       if (signal?.aborted) throw Error("Campaign reset");
       if (chosen) {
         world = chosen.world ?? world;
-        lives = chosen.lives ?? lives;
+        lives = chosen.lives === undefined ? lives : chosen.lives;
+        oneWorld = chosen.oneWorld ?? oneWorld;
+        startState = chosen.startState ?? startState;
+        maxVisits = chosen.maxVisits ?? maxVisits;
       }
       watch?.update({ phase: "Starting the game" });
     }
@@ -261,7 +268,8 @@ export async function playCampaign({
       let stage = found && { ...found, col: inside[0x1978] * 16 + (inside[0x197a] >> 4), y: inside[0x1976] };
       // From its castle the airship is boarded after the king's room. Once it has flown off, Mario starts on its deck at once.
       let boarded = true;
-      if (found?.tile === 0xc9 && stage!.col === found.col && stage!.y === found.y)
+      // (A start state saved at an airship's entrance is already on its deck.)
+      if (found?.tile === 0xc9 && stage!.col === found.col && stage!.y === found.y && !(raw().tileset === 10 && raw().renderer === 0xc0))
         try {
           await boardAirship(packet, (mask = 0) => one(mask), 1);
         } catch {

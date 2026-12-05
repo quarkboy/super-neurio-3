@@ -2,7 +2,7 @@ import { stageTile } from "./stage-routes.ts";
 
 // Immutable cache format. Each edge is tagged for every form that can use it.
 // Suits with the same body size share the flood fill and motion samples.
-export const sectorVersion = 64;
+export const sectorVersion = 69;
 const AIR = 0,
   LEDGE = 1,
   SOLID = 2,
@@ -18,7 +18,8 @@ export const MUNCHER_TILE = 0x66;
 // jump stops against it, and the bump turns it into an ordinary solid block.
 // It is below SOLID so every "is this open" comparison treats it as air.
 export const HIDDEN = -1;
-const hiddenTiles = [0x44, 0x45, 0x46];
+// $03 is the invisible note block of the desert pipe courses (7-2).
+const hiddenTiles = [0x03, 0x44, 0x45, 0x46];
 // Quicksand in the desert tileset: its surface and its body.
 const QUICKSAND = [0x49, 0x4a];
 // A note block: solid, and a jump taken from it goes higher (measured: 86 px
@@ -79,6 +80,8 @@ type Edge = {
   barriers?: number[];
   // A way down by standing on a falling donut lift until it drops.
   donut?: boolean;
+  // A jump over unbumped blocks of a row of note blocks that would floor the gap.
+  leap?: boolean;
 };
 type Layer = {
   height: number;
@@ -162,6 +165,25 @@ export function tileMaterials(
         r = below;
       }
   return tiles;
+}
+// A row of four or more note blocks side by side, some of them still invisible, is a bridge the
+// level means to be bumped into view and walked on: in 7-2 twelve invisible note blocks are the
+// way from one pipe top to the next. A jump with an unbumped block of such a row under it, at
+// about the height it leaves from and lands at, is not one to count on. (A stray hidden coin or
+// 1-up block under a jump is no such thing.)
+const BRIDGE = 4;
+function hiddenBridgeUnder(d: SectorData, fromX: number, toX: number, topA: number, topB: number) {
+  const low = Math.floor(Math.min(fromX, toX) / 16), high = Math.floor(Math.max(fromX, toX) / 16);
+  const note = (c: number, row: number) => at(d, c, row) === HIDDEN || at(d, c, row) === SPRING;
+  for (let row = Math.min(topA, topB) >> 4; row <= (Math.max(topA, topB) >> 4) + 2; row++)
+    for (let c = low + 1; c < high; c++) {
+      if (at(d, c, row) !== HIDDEN) continue;
+      let left = c, right = c;
+      while (left > 0 && note(left - 1, row)) left--;
+      while (right < d.cols - 1 && note(right + 1, row)) right++;
+      if (right - left + 1 >= BRIDGE) return true;
+    }
+  return false;
 }
 function formViews(edges: Edge[], height: number) {
   // Compact identical ground-travel views (Super/Fire/Frog/Hammer and
@@ -514,6 +536,7 @@ function groundConnections(
           previous = feet;
         }
         if (blocked || (inset > 8 && !lift)) continue;
+        const leap = hiddenBridgeUnder(d, start, end, a.top, b.top);
         const add = (usable: number, action: string, shell = false) => {
           usable &= forms;
           if (flight) usable &= TAIL;
@@ -534,6 +557,7 @@ function groundConnections(
             flight,
             ...(runUp && { runUp }),
             ...(bricks.size ? { barriers: [...bricks] } : {}),
+            ...(leap && { leap }),
           };
           const key = [action, usable, shell, flight].join("/");
           if (!best.has(key) || cost < best.get(key)!.cost) best.set(key, edge);
@@ -848,13 +872,14 @@ export function dropFooting(d: SectorData, p: Point): Point {
 }
 
 // Unbumped hidden blocks, each with the floor Mario can bump it from: the
-// first footing in an open column beneath it, within a standing jump.
+// first footing in an open column beneath it, within a standing jump (70 px
+// measured; from six rows below the block is 64 px over small Mario's head).
 export function hiddenBlocks(d: SectorData) {
   const blocks: { x: number; y: number; stand: Point }[] = [];
   d.tiles.forEach((tile, i) => {
     if (tile !== HIDDEN) return;
     const col = i % d.cols, row = Math.floor(i / d.cols);
-    for (let r = row + 1; r <= row + 5; r++) {
+    for (let r = row + 1; r <= row + 6; r++) {
       const below = at(d, col, r);
       if (below === HIDDEN) continue;
       if (below >= SOLID || below === LEDGE) {
@@ -1008,7 +1033,9 @@ export function sectorRoute(
   suit: number,
   held: boolean,
   flightReady = false,
-  {allowShellAcquisition = true, avoid, surcharge, riding}: {allowShellAcquisition?: boolean;
+  {allowShellAcquisition = true, avoid, surcharge, riding, forbid}: {allowShellAcquisition?: boolean;
+    // Connections not to use at all.
+    forbid?: (e: Edge) => boolean;
     // Connections to cost more: given the connection and the id of the platform it leaves from.
     avoid?: (e: Edge, from: string) => boolean;
     // What a connection costs on top of its length, for a landing that is risky to make.
@@ -1068,6 +1095,7 @@ export function sectorRoute(
         const kind = d.lifts?.[e.lift!]?.kind === "any" ? "any" : "fixed";
         if (n.first ? n.lift !== e.lift : riding === null || (riding !== undefined && riding !== kind)) continue;
       }
+      if (forbid?.(e)) continue;
       const lift = e.action === "ride" ? e.lift : stretch(e.to);
       if (e.flight && !(n.id === start.id && flightReady) || e.runUp) {
         const runway = layer.platforms.find((p) => p.id === n.id)!;

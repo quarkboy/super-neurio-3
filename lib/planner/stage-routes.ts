@@ -104,6 +104,28 @@ export class EntranceMemory {
       Math.abs(d.x-recent.from.x)<=24 && Math.abs(d.feet-recent.from.y)<=64);
   }
 
+  // Where Mario has been seen swimming: the tile he was in, by cell. The game's word for it is
+  // not always right. For a few frames after a pipe it is the answer from before the pipe, and
+  // at a surface his feet are in the water while the tile counted here is the sky above it. So
+  // a kind of tile is water when he has swum in it far more often than not (measured in 7-2:
+  // deep water 3121 times to 7, the sky 134 to 3085).
+  private wet = new Map<string, number>();
+  private swum = new Map<string, number>();
+  private walked = new Map<string, number>();
+  markWater(room: string, x: number, feet: number, tile: number, swimming: boolean) {
+    const kind = room + "/" + tile, counts = swimming ? this.swum : this.walked;
+    counts.set(kind, (counts.get(kind) ?? 0) + 1);
+    if (swimming) this.wet.set([room, x >> 4, (feet - 8) >> 4].join("/"), tile);
+  }
+  isWet(room: string, x: number, feet: number) {
+    for (let dc = -1; dc <= 1; dc++)
+      for (let dr = -1; dr <= 1; dr++) {
+        const tile = this.wet.get([room, (x >> 4) + dc, ((feet - 8) >> 4) + dr].join("/"));
+        if (tile !== undefined && (this.swum.get(room + "/" + tile) ?? 0) > 4 * (this.walked.get(room + "/" + tile) ?? 0)) return true;
+      }
+    return false;
+  }
+
   markLanding(room: string, x: number, feet: number) {
     this.landings.add(this.region(room, x, feet));
   }

@@ -193,6 +193,8 @@ export async function openDirectedCourse(
       )
         return null;
       sectors.riding = liftUnder(ram, pose);
+      // At a surface the game's flag flickers; where Mario has swum before counts as well.
+      sectors.swimming = Boolean(ram[0x575]) || seen.entrances.isWet(key, pose.x, pose.feet);
       return sectors.route(
         state,
         pose,

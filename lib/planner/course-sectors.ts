@@ -138,11 +138,56 @@ export function reachableShell(
 // What a landing on a falling donut lift adds to a route's cost.
 const DONUT_LANDING = 200;
 
+// Swim lengths already worked out, by map and starting tile.
+const swims = new WeakMap<SectorData, Map<number, Float32Array>>();
+
 export class CourseSectorRoutes {
   atlas: Atlas;
   // Which kind of directional lift Mario is standing on right now, set by
   // the director before it asks for a route: a steerable one, a fixed one or none.
   riding: "any" | "fixed" | null = null;
+  // Whether Mario is in water right now, set by the director the same way.
+  swimming = false;
+  // The platform map has no water in it: from a point under water every exit reads as out of
+  // reach. Where Mario is known to be swimming (now, or on arriving there through a pipe before),
+  // an exit that open tiles lead to is in reach by swimming, at the length of that way in pixels.
+  // The map does not say where the water ends, so open tiles more than four above the starting
+  // depth are left out: an exit up in the air over a pool is not counted.
+  private swim(graph: SectorData, from: Point, exit: { x: number; y: number }) {
+    const col = Math.floor(from.x / 16), row = Math.floor((from.feet - 8) / 16), start = row * graph.cols + col;
+    let fields = swims.get(graph);
+    if (!fields) {
+      fields = new Map();
+      swims.set(graph, fields);
+    }
+    let field = fields.get(start);
+    if (!field) {
+      field = new Float32Array(graph.tiles.length).fill(Infinity);
+      const open = (i: number) => graph.tiles[i] <= 0;
+      if (col >= 0 && col < graph.cols && row >= 0 && row < graph.rows && open(start)) {
+        field[start] = 0;
+        const queue = [start];
+        for (let n = 0; n < queue.length; n++) {
+          const i = queue[n], c = i % graph.cols, r = Math.floor(i / graph.cols);
+          for (const [nc, nr] of [[c + 1, r], [c - 1, r], [c, r + 1], [c, r - 1]]) {
+            if (nc < 0 || nc >= graph.cols || nr < Math.max(0, row - 4) || nr >= graph.rows) continue;
+            const j = nr * graph.cols + nc;
+            if (!open(j) || field[j] <= field[i] + 16) continue;
+            field[j] = field[i] + 16;
+            queue.push(j);
+          }
+        }
+      }
+      fields.set(start, field);
+    }
+    // Any open tile beside the mouth: under one that hangs from a ceiling, over one in the floor.
+    const exitCol = Math.floor(exit.x / 16), exitRow = Math.floor(exit.y / 16);
+    let best = Infinity;
+    for (const c of [exitCol - 1, exitCol])
+      for (const r of [exitRow - 1, exitRow, exitRow + 1])
+        if (c >= 0 && c < graph.cols && r >= 0 && r < graph.rows) best = Math.min(best, field[r * graph.cols + c]);
+    return best;
+  }
   private active = new Map<number, SectorData>();
   // The cells that are falling donut lifts, by layout, as they have been seen in the live room.
   // (One that has dropped is not a tile until it comes back, so they are gathered over time.)
@@ -550,8 +595,8 @@ export class CourseSectorRoutes {
     // visited gets the benefit of the doubt.
     this.shellByLayout.set(state.id, shellKnown);
     const live = (id: number) => this.active.get(id) ?? this.atlas.layouts[id].graph;
-    const search = (graphOf: (id: number) => SectorData, wanted?: Set<string>) =>
-      this.search(state, pose, suit, held, memory, flightReady, avoid, entry, graphOf, wanted);
+    const search = (graphOf: (id: number) => SectorData, wanted?: Set<string>, noLeaps = false) =>
+      this.search(state, pose, suit, held, memory, flightReady, avoid, entry, graphOf, wanted, false, [], noLeaps);
     const real = search(live);
     // The way on needs a shell and none has been seen here yet: go to where
     // the level places a carrier before anything that cannot be undone.
@@ -619,8 +664,34 @@ export class CourseSectorRoutes {
         if (pick) return pick.first;
       }
     }
-    if (real.complete) return real.first;
     const hidden = this.atlas.layouts.map((_, id) => id).filter((id) => live(id).tiles.includes(HIDDEN));
+    // The stand under the nearest hidden block the way to the end depends on, when it has one
+    // with the blocks solid. Only the runs the finished route depends on: leave each one out in
+    // turn and see whether the way to the end survives.
+    const bumpNext = (noLeaps: boolean) => {
+      if (!hidden.length || !search((id) => this.bumped(id), undefined, noLeaps).complete) return undefined;
+      const key = noLeaps + "/" + hidden.map((id) => id + ":" + live(id).tiles.join("")).join("|");
+      if (this.neededKey !== key) {
+        this.neededKey = key;
+        this.needed = new Set();
+        for (const id of hidden)
+          for (const run of hiddenRuns(live(id))) {
+            const without = withHiddenBumped(live(id), run);
+            if (!search((other) => (other === id ? without : this.bumped(other)), undefined, noLeaps).complete)
+              for (const cell of run) this.needed.add(id + "/" + cell);
+          }
+      }
+      // The way to the stand under a block may drop past the others: only the way to the end is held to the rule.
+      return search(live, this.needed).bump?.first;
+    };
+    if (real.complete) {
+      if (!hidden.length) return real.first;
+      // A way to the end that jumps a wide gap over hidden blocks is not one to count on: the
+      // level means them to be bumped from below and walked across (7-2's invisible note blocks).
+      // Any other whole way is taken first; failing that, the blocks are bumped.
+      const sure = search(live, undefined, true);
+      return sure.complete ? sure.first : bumpNext(true) ?? real.first;
+    }
     // The same idea for doors and brick walls behind P-switches. A course can
     // need more than one, so the question is whether the way to the end
     // exists with every switch running; then go and release whichever switch
@@ -702,21 +773,7 @@ export class CourseSectorRoutes {
       const pick = this.search(state, pose, suit, held, memory, flightReady, avoid, entry, live, undefined, false, targets).extra;
       if (pick) return pick.first;
     }
-    if (!hidden.length || !search((id) => this.bumped(id)).complete) return real.first;
-    // Only the runs the finished route depends on: leave each one out in turn
-    // and see whether the way to the end survives.
-    const key = hidden.map((id) => id + ":" + live(id).tiles.join("")).join("|");
-    if (this.neededKey !== key) {
-      this.neededKey = key;
-      this.needed = new Set();
-      for (const id of hidden)
-        for (const run of hiddenRuns(live(id))) {
-          const without = withHiddenBumped(live(id), run);
-          if (!search((other) => (other === id ? without : this.bumped(other))).complete)
-            for (const cell of run) this.needed.add(id + "/" + cell);
-        }
-    }
-    return search(live, this.needed).bump?.first ?? real.first;
+    return bumpNext(false) ?? real.first;
   }
   private carrierGone = new Set<number>();
   // How far the walk-away-and-back for a missing Koopa has got in a room: 1 walking away, 2 done.
@@ -805,8 +862,11 @@ export class CourseSectorRoutes {
     switchRunning = false,
     // More places to price a way to; the cheapest is reported.
     extraTargets: { id: number; name: string; x: number; feet: number; block?: { x: number; y: number } }[] = [],
+    // Leave out jumps over a gap that hidden blocks would floor.
+    noLeaps = false,
   ) {
-    const queue = [{ id: state.id, point: pose, cost: 0, first: null }],
+    const queue: { id: number; point: Point; cost: number; first: any; water?: boolean }[] =
+      [{ id: state.id, point: pose, cost: 0, first: null, water: this.swimming }],
       seen = new Map(),
       layouts = this.atlas.layouts;
     let frontier = null, returnFrontier = null, again = null,
@@ -861,6 +921,7 @@ export class CourseSectorRoutes {
             // with fewer of them wins unless it is much the longer. In Bowser's castle that is the
             // middle corridor (three such landings), not the climb to the upper door (seven).
             ...(lifts && { surcharge: (e) => (sinking(e.to) ? DONUT_LANDING : 0) }),
+            ...(noLeaps && { forbid: (e) => Boolean(e.leap) }),
           },
         );
         if (!path) return null;
@@ -892,14 +953,26 @@ export class CourseSectorRoutes {
       }
       for (const t of this.portals.get(n.id) ?? layout.portals) {
         if (!t.usable && !(switchRunning && t.hidden)) continue;
-        const r = test(t.name, t.x, t.y);
+        let r = test(t.name, t.x, t.y);
+        // Swimming from where Mario is, the exit counts only as a step on a whole way to the end:
+        // which exit to try next in water not yet explored is left to the explorer, as before.
+        let swum = false;
+        if (!r && n.water) {
+          const length = this.swim(graph, n.point, t);
+          if (Number.isFinite(length)) {
+            r = { cost: n.cost + length, first: n.first ?? { name: t.name, x: t.x, y: t.y, path: { cost: length, first: null, gate: null } } };
+            swum = !n.first;
+          }
+        }
         if (!r) {
           if (n.id === state.id && !n.first && !memory.visits(layout.key,t) && !memory.isArrivalReturn(layout.key,t))
             unreachedExit = true;
           continue;
         }
         const arrivalMouth = memory.isArrivalReturn(layout.key,t);
-        if (returning || arrivalMouth) {
+        if (swum) {
+          // Nothing for the explorer here.
+        } else if (returning || arrivalMouth) {
           // Going straight back through the mouth Mario arrived from is worth
           // one try. After that it is a shuttle, and the explorer should look
           // for somewhere new instead.
@@ -930,6 +1003,7 @@ export class CourseSectorRoutes {
               point: dest,
               cost: r.cost + 32,
               first: r.first,
+              water: memory.isWet(layouts[id].key, dest.x, dest.feet),
             });
         } else if (t.dest !== undefined && t.arrival)
           queue.push({

@@ -1,8 +1,8 @@
-import { type Packet, RAM, ram } from "../smb3/memory.ts";
+import { cart, type Packet, RAM, ram } from "../smb3/memory.ts";
 import { actorName } from "../smb3/smb3.ts";
 import { position, roomKey } from "../smb3/state.ts";
 import { traversalMouth } from "./room-state.ts";
-import { EntranceMemory, type StageTarget } from "./stage-routes.ts";
+import { EntranceMemory, type StageTarget, stageTile } from "./stage-routes.ts";
 
 type ActorSighting = {
   slot?: number;
@@ -195,6 +195,10 @@ export class SeenMemory {
     const pos = position(packet);
     const r = ram(packet);
     this.observeTraversal(packet, r, key, pos);
+    // $0575: Mario is in water.
+    if (r[RAM.TILESET] && !r[RAM.PLAYER_DYING] && !r[RAM.PIPE_STATE] && !r[RAM.LEVEL_JUNCTION] && pos.feet >= 8)
+      this.entrances.markWater(key, pos.x, pos.feet,
+        stageTile(cart(packet), pos.x >> 4, (pos.feet - 8) >> 4, !!r[RAM.LEVEL_VERT_FLAG]), !!r[0x575]);
     this.observeActors(key, r, pos);
     const left = Math.max(0, pos.camera);
     const right = pos.camera + 256;

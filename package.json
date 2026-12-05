@@ -1,6 +1,6 @@
 {
   "name": "neuro-mario-3",
-  "version": "0.4.1",
+  "version": "0.5.0",
   "description": "Lets Neuro-sama, or any AI that speaks the Neuro SDK, play Super Mario Bros. 3 on an NES emulator, with a buffered stream window.",
   "license": "MIT",
   "private": true,

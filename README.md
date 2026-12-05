@@ -111,7 +111,7 @@ Useful options, after the launcher's name or after `npm run gary:campaign --`. T
 | `--stream=0.5` | Playback speed; 1 is real time |
 | `--compound=120` | How long a compound move aims to be, in frames; `0` offers single moves only |
 | `--compound-options=3` | How many of the options in each list are made compound |
-| `--patch=patches/neuro-small.ips` | Apply these ROM patches first, separated by commas (see below) |
+| `--patch=patches/neuro.ips` | Apply these ROM patches first, separated by commas (see below) |
 | `--one-world` | End the game when the starting world is cleared |
 | `--level=4-fort-2` | Play that one level, once, with one life, in place of a whole game |
 | `--items=8,8,8` | Start with these item ids in the inventory (a development aid; 8 is a P-Wing) |
@@ -128,7 +128,11 @@ The top of [cli/campaign.ts](cli/campaign.ts) lists the rest.
 
 Patches are meant for drawings. One that changes the game's program is applied with a warning, because the planner's knowledge of the game may then be wrong. Saved states only load with the same patches they were made with.
 
-[patches/neuro-small.ips](patches/neuro-small.ips) replaces small Mario with a Neuro sprite, built from the sheet beside it. It covers standing, walking, jumping, running and jumping at full speed, skidding, the view from behind and losing a life. Swimming and the world map still show Mario, as do Super Mario and the other suits.
+Three patches come with the project:
+
+- [patches/neuro.ips](patches/neuro.ips) replaces Mario with a Neuro sprite: small, Super and Fire, Raccoon and Frog, and the figures on the world map. The Tanooki and Hammer suits still show Mario in a level.
+- [patches/neuro-colours.ips](patches/neuro-colours.ips) changes the two players' own colours, the ones small, Super and Raccoon Mario show: a blue dress and brown hair for the first player, a red dress and dark brown hair for the second in a two-player game. The Fire, Frog, Tanooki and Hammer colours stay the game's. It is the one patch here that changes the program (see `--colours` below), so it is applied with the warning. Use it after `neuro.ips`: `--patch=patches/neuro.ips,patches/neuro-colours.ips`.
+- [patches/neuro-small.ips](patches/neuro-small.ips) is the earlier patch for small Mario alone, built from the sheet beside it. `neuro.ips` has newer drawings of the same frames.
 
 To make a patch from your own drawings, start from a template and draw over it:
 
@@ -155,7 +159,28 @@ Each frame of a template shows the pose it replaces. Things to know when drawing
 - Some frames are one half drawn twice, the second time mirrored: the views from in front and behind, and most map figures.
 - Add `--faces=left` to both commands for drawings that face left, and `--sheet=art.png` to the template command to see drawings already made in place.
 
-A patch holds only the new drawings. A template holds the game's own, so write it under `run/`, which Git ignores. Patches for different sets can be used together: `--patch=a.ips,b.ips`.
+A patch holds only the new drawings. A template holds the game's own, so write it under `run/`, which Git ignores. Patches for different sets can be used together: `--patch=a.ips,b.ips`. Or join them into one file:
+
+```sh
+node cli/sprite-patch.ts --join=small.ips,big.ips,map.ips --out=patches/mine.ips
+```
+
+The three colours can be changed as well:
+
+```sh
+node cli/sprite-patch.ts --colours=plain:21-36-17,player2:16-36-07 --out=patches/mine-colours.ips
+```
+
+Each name takes a main colour, the skin and the outline, as the NES's colour numbers in hex; Mario's own are `16-36-0F`.
+
+| Name | Whose colours |
+|---|---|
+| `plain` | The first player's own: small, Super and Raccoon Mario |
+| `player2` | The second player's own in a two-player game (green in the game) |
+| `fire`, `frog`, `tanooki`, `hammer` | That suit, for both players |
+| `raccoon` | Raccoon Mario, who otherwise shows the player's own colours; both players then get these |
+
+Anything not named keeps the game's colours. Unlike the drawings, the colours are in the game's program, so such a patch brings the warning above. It changes nothing the planner reads. Besides the colour tables, two short pieces of code change: the one that colours the figure when the map is drawn (the game's can only turn the second player's red to green) and, with `raccoon`, the branch that sends Raccoon Mario to the player's own colours in a level.
 
 ## Playing with an AI
 

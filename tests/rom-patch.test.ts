@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { applyIps, makeIps } from "../lib/emulator/ips.ts";
+import { applyIps, makeIps, readIps } from "../lib/emulator/ips.ts";
 import { decodePng, encodePng } from "../lib/emulator/png.ts";
 
 test("an IPS patch writes its records and leaves the rest of the ROM alone", () => {
@@ -21,6 +21,16 @@ test("an IPS run-length record fills a stretch, and a record past the end grows 
 test("a file that is not an IPS patch, or is cut short, is refused", () => {
   assert.throws(() => applyIps(Buffer.alloc(8), Buffer.from("hello")), /Not an IPS patch/);
   assert.throws(() => applyIps(Buffer.alloc(8), Buffer.from("PATCH")), /without EOF/);
+});
+
+test("patches joined into one do what they do one after another, the later over the earlier", () => {
+  const run = Buffer.concat([Buffer.from("PATCH"), Buffer.from([0, 0, 2, 0, 0, 0, 4, 0xaa]), Buffer.from("EOF")]);
+  const drawn = makeIps([{ offset: 4, data: Buffer.from([1, 2]) }, { offset: 12, data: Buffer.from([9]) }]);
+  const joined = makeIps([run, drawn].flatMap(readIps));
+  const rom = Buffer.alloc(16, 0x11);
+  assert.deepEqual(applyIps(rom, joined), applyIps(applyIps(rom, run), drawn));
+  assert.deepEqual([...applyIps(rom, joined).subarray(2, 6)], [0xaa, 0xaa, 1, 2]);
+  assert.throws(() => readIps(Buffer.from("PATCH")), /without EOF/);
 });
 
 test("a PNG written here reads back the same", () => {

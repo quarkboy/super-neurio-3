@@ -3,6 +3,8 @@
 //
 //   node cli/sprite-patch.ts --set=big --template=run/big.png [--sheet=art.png] [--faces=left]
 //   node cli/sprite-patch.ts --set=big --sheet=art.png --out=patches/name.ips [--faces=left]
+//   node cli/sprite-patch.ts --colours=plain:21-36-17,player2:16-36-07 --out=patches/name.ips
+//   node cli/sprite-patch.ts --join=small.ips,big.ips,map.ips --out=patches/name.ips
 //
 // --set is one of:
 //   small     small Mario: one row of 16×16 frames (the default)
@@ -22,8 +24,21 @@
 // Each frame uses up to three colours and transparency; they are matched to
 // Mario's red, skin and black, whatever colours the suit shows in the game.
 // Frames face right unless --faces=left. The patch applies to the US PRG1 ROM.
+//
+// --colours changes what those three colours are: the main colour, the skin
+// and the outline, as the NES's colour numbers in hex (Mario's own are
+// 16-36-0F). The names are plain (the first player's own colours, which small,
+// Super and Raccoon Mario show), player2 (the second player's, green in the
+// game), fire, raccoon, frog, tanooki and hammer. This is the one kind of
+// patch here that changes the game's program rather than its drawings: the
+// colours sit in three tables there. Two short pieces of code change as well:
+// the one that colours the figure when the map is drawn, which in the game can
+// only swap the second player's red for green, and, when raccoon is named, the
+// branch that sends Raccoon Mario to the player's own colours in a level.
+//
+// --join puts several patches into one file, the later ones over the earlier.
 import { readFileSync, writeFileSync } from "node:fs";
-import { makeIps } from "../lib/emulator/ips.ts";
+import { makeIps, readIps } from "../lib/emulator/ips.ts";
 import { decodePng, encodePng } from "../lib/emulator/png.ts";
 import { option } from "../lib/shared/cli.ts";
 
@@ -104,11 +119,84 @@ function mapLayout(): Layout {
 }
 
 const set = option("set") ?? "small", sheetPath = option("sheet"), out = option("out"), template = option("template"),
-  faces = option("faces") ?? "right";
+  faces = option("faces") ?? "right", colours = option("colours"), join = option("join");
 const sets = ["small", ...Object.keys(SUIT_BANK), "map"];
-if ((!template && (!sheetPath || !out)) || !["left", "right"].includes(faces) || !sets.includes(set))
+if (((colours || join) ? !out || Boolean(sheetPath || template) : !template && (!sheetPath || !out)) ||
+    !["left", "right"].includes(faces) || !sets.includes(set))
   throw Error("Usage: node cli/sprite-patch.ts [--set=" + sets.join("|") + "] --template=run/name.png [--sheet=art.png] [--faces=left]\n" +
-    "   or: node cli/sprite-patch.ts [--set=...] --sheet=art.png --out=patches/name.ips [--faces=left]");
+    "   or: node cli/sprite-patch.ts [--set=...] --sheet=art.png --out=patches/name.ips [--faces=left]\n" +
+    "   or: node cli/sprite-patch.ts --colours=plain:21-36-17,player2:16-36-07 --out=patches/name.ips\n" +
+    "   or: node cli/sprite-patch.ts --join=a.ips,b.ips --out=patches/name.ips");
+
+if (join) {
+  const names = join.split(",").map((name) => name.trim()).filter(Boolean);
+  const records = names.flatMap((name) => readIps(readFileSync(name)));
+  writeFileSync(out!, makeIps(records));
+  console.log(`${out}: ${names.length} patches joined, ${records.length} records.`);
+  process.exit(0);
+}
+
+if (colours) {
+  // Where each suit's three colours are, in the program.
+  // In a level (bank 8): one table of four bytes an entry, colours in the last three. Entries 0 and
+  // 1 are the two players' own colours, which small, Super and Raccoon Mario show; the rest go by suit.
+  // On the map, when an item is used (bank 26): four bytes an entry, colours first, nine entries by
+  // the figure's form for the first player and nine more for the second.
+  // On the map, when it is drawn (bank 27): the first player's nine entries only. The game gives the
+  // second player those too, with green in place of red, which cannot say what else to change.
+  const LEVEL = PRG + 0x1052a, ITEM = PRG + 0x3456f, DRAWN = PRG + 0x3781c, RACCOON_BRANCH = PRG + 0x10555;
+  const DRAWN_CODE = PRG + 0x378c7, DRAWN_SPARE = PRG + 0x37810, SECOND = 36;
+  const suits = { plain: 0, player2: 1, fire: 2, raccoon: 3, frog: 4, tanooki: 5, hammer: 6 };
+  const asked = new Map<string, number[]>();
+  for (const part of colours.split(",")) {
+    const [suit, numbers = ""] = part.trim().split(":"), three = numbers.split("-").map((n) => Number.parseInt(n, 16));
+    if (!(suit in suits) || three.length !== 3 || !/^[0-9a-f]{1,2}-[0-9a-f]{1,2}-[0-9a-f]{1,2}$/i.test(numbers) || three.some((n) => n > 0x3f))
+      throw Error(`"${part}": give a name (${Object.keys(suits).join(", ")}), a colon, and three NES colour numbers in hex, such as fire:21-36-17`);
+    asked.set(suit, three);
+  }
+  // The map's forms that show the player's own colours: small, Super, and Raccoon Mario with and
+  // without the P-Wing (3 and 8), unless Raccoon Mario is given colours of his own.
+  const raccoonForms = [3, 8], ownForms = [0, 1, ...(asked.has("raccoon") ? [] : raccoonForms)];
+  const records: { offset: number; data: Buffer }[] = [];
+  const put = (offset: number, data: number[]) => records.push({ offset, data: Buffer.from(data) });
+  for (const [suit, three] of asked) {
+    const n = suits[suit];
+    put(LEVEL + 4 * n, three);
+    if (suit === "plain") for (const form of ownForms) for (const table of [ITEM, DRAWN]) put(table + 4 * form, three);
+    else if (suit === "player2") for (const form of ownForms) put(ITEM + SECOND + 4 * form, three);
+    else for (const form of suit === "raccoon" ? raccoonForms : [n]) for (const table of [ITEM, ITEM + SECOND, DRAWN]) put(table + 4 * form, three);
+  }
+  // CMP #3 / BEQ sends Raccoon Mario to the player's entry: without the branch he reads his own.
+  if (asked.has("raccoon")) put(RACCOON_BRANCH, [0xea, 0xea]);
+  if (asked.has("plain") || asked.has("player2") || asked.has("raccoon")) {
+    // The drawn map's routine, rewritten in its own space. The list it searched for the form held
+    // 0 to 8 in order, so the form serves as it is; the list's room now holds the second player's
+    // entry and, for each form, where the second player's colours are (0 is that entry).
+    const second = Array.from({ length: 9 }, (_, form) => ownForms.includes(form) ? 0 : 12 + 4 * form);
+    put(DRAWN_SPARE, [...(asked.get("player2") ?? [0x1a, 0x36, 0x0f]), ...second]);
+    put(DRAWN_CODE, [
+      0xae, 0x26, 0x07, //   LDX $0726    the player
+      0xbc, 0x46, 0x07, //   LDY $0746,X  the form
+      0xc0, 0x09, //         CPY #9
+      0xb0, 0x28, //         BCS done
+      0x98, 0x0a, 0x0a, //   TYA / ASL / ASL
+      0x69, 0x0c, //         ADC #12      the form's entry, counted from the spare room
+      0xe0, 0x00, //         CPX #0
+      0xf0, 0x03, //         BEQ +3
+      0xb9, 0x13, 0xb8, //   LDA $B813,Y  the second player's place for this form
+      0xa8, //               TAY
+      0xb9, 0x10, 0xb8, 0x8d, 0xef, 0x7d, // LDA $B810,Y / STA $7DEF
+      0xb9, 0x11, 0xb8, 0x8d, 0xf0, 0x7d, // LDA $B811,Y / STA $7DF0
+      0xb9, 0x12, 0xb8, 0x8d, 0xf1, 0x7d, // LDA $B812,Y / STA $7DF1
+      0x60, //               RTS
+    ]);
+  }
+  records.sort((a, b) => a.offset - b.offset);
+  writeFileSync(out!, makeIps(records));
+  console.log(`${out}: colours for ${[...asked.keys()].join(", ")}, ${records.length} records.` +
+    (asked.has("raccoon") ? " Both players' Raccoon Mario takes the raccoon colours with this." : ""));
+  process.exit(0);
+}
 
 // Always the unpatched ROM: what is in it decides which tiles a sheet changes.
 delete process.env.ROM_PATCHES;

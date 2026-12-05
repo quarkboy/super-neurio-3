@@ -25,6 +25,25 @@ export function applyIps(rom: Buffer, patch: Buffer) {
   }
 }
 
+/** The records of a patch, in order, with runs written out. */
+export function readIps(patch: Buffer) {
+  if (patch.toString("latin1", 0, 5) !== "PATCH") throw Error("Not an IPS patch");
+  const records: { offset: number; data: Buffer }[] = [];
+  for (let at = 5; ; ) {
+    if (at + 3 > patch.length) throw Error("IPS patch ends without EOF");
+    if (patch.toString("latin1", at, at + 3) === "EOF") return records;
+    const offset = patch.readUIntBE(at, 3), length = patch.readUInt16BE(at + 3);
+    at += 5;
+    if (length) {
+      records.push({ offset, data: Buffer.from(patch.subarray(at, at + length)) });
+      at += length;
+    } else {
+      records.push({ offset, data: Buffer.alloc(patch.readUInt16BE(at), patch[at + 2]) });
+      at += 3;
+    }
+  }
+}
+
 /** A patch that writes each piece of data at its offset in the ROM file. */
 export function makeIps(records: { offset: number; data: Buffer }[]) {
   const parts: Buffer[] = [Buffer.from("PATCH", "latin1")];

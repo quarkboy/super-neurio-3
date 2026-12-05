@@ -260,6 +260,7 @@ Other commands you may want:
 - [TetaNES](https://github.com/lukexor/tetanes) by Luke Petherbridge, the NES emulator core (MIT or Apache-2.0). It is downloaded at setup, not included here; this repository carries small patches to it in [scripts/](scripts/).
 - [Neuro SDK](https://github.com/VedalAI/neuro-sdk) by Vedal AI.
 - [Gary](https://github.com/Govorunb/gary) by Govorunb.
+- ninjician, who drew the custom Neuro sprites in [patches/neuro.ips](patches/neuro.ips) and [patches/neuro-small.ips](patches/neuro-small.ips).
 - Captain Southbird's annotated disassembly of Super Mario Bros. 3, the reference for the memory addresses and map tables this integration reads.
 
 ## Licence and legal
